@@ -28,6 +28,7 @@ class Command(BaseCommand):
         if connection.vendor != "postgresql":
             self.stdout.write("Not PostgreSQL; nothing to do.")
             return
+        self._sync_payment_config()
         with connection.cursor() as cursor:
             cursor.execute("select to_regclass('store_api.photo_meta') is not null")
             if not cursor.fetchone()[0]:
@@ -55,3 +56,23 @@ class Command(BaseCommand):
                 "insert into store_api.class_alias (alias, name) values (%s, %s)", alias_rows
             )
         self.stdout.write(f"store_api: {len(photo_rows)} photo URLs, {len(alias_rows)} class aliases.")
+
+    def _sync_payment_config(self):
+        """Copy the Razorpay webhook secret from settings into store_pay.config (supabase/store_pay.sql).
+
+        The secret lives in the server's .env; this keeps Supabase's copy in step without it ever
+        being typed or shown anywhere. Nothing happens without the store_pay schema or a secret.
+        """
+        from django.conf import settings
+
+        secret = getattr(settings, "RAZORPAY_WEBHOOK_SECRET", "")
+        with connection.cursor() as cursor:
+            cursor.execute("select to_regclass('store_pay.config') is not null")
+            if not cursor.fetchone()[0] or not secret:
+                return
+            cursor.execute(
+                "insert into store_pay.config (key, value) values ('razorpay_webhook_secret', %s) "
+                "on conflict (key) do update set value = excluded.value",
+                [secret],
+            )
+        self.stdout.write("store_pay: Razorpay webhook secret in step.")

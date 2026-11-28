@@ -1,0 +1,67 @@
+"""Follow-up jobs queued by the Supabase payment functions (supabase/store_pay.sql).
+
+When Supabase processes a payment it cannot start Celery tasks, so it writes the same jobs
+Django would have queued after commit into store_pay.outbox. This runs them with the existing
+Python code, oldest first. It does nothing on a database without the store_pay schema.
+"""
+
+import logging
+
+from django.db import connection, transaction
+
+logger = logging.getLogger(__name__)
+
+BATCH = 50
+MAX_TRIES = 5
+
+
+def has_outbox() -> bool:
+    if connection.vendor != "postgresql":
+        return False
+    with connection.cursor() as cur:
+        cur.execute("select to_regclass('store_pay.outbox') is not null")
+        return bool(cur.fetchone()[0])
+
+
+def run_job(kind: str, order_id: str, data: dict) -> None:
+    from . import tasks
+
+    if kind == "refresh_order_summary":
+        tasks.refresh_order_summary(order_id)
+    elif kind == "send_order_status_push":
+        tasks.send_order_status_push(order_id, data.get("status", ""))
+    else:
+        raise ValueError(f"unknown outbox job {kind!r}")
+
+
+def run_outbox(batch: int = BATCH) -> dict:
+    """Run up to `batch` pending jobs. Each job is locked while it runs, so two workers never share one."""
+    if not has_outbox():
+        return {"done": 0, "failed": 0}
+    done = failed = 0
+    for _ in range(batch):
+        with transaction.atomic():
+            with connection.cursor() as cur:
+                cur.execute(
+                    "select id, kind, order_id, data from store_pay.outbox "
+                    "where done_at is null and tries < %s order by id limit 1 for update skip locked",
+                    [MAX_TRIES],
+                )
+                row = cur.fetchone()
+                if row is None:
+                    break
+                job_id, kind, order_id, data = row
+                try:
+                    with transaction.atomic():
+                        run_job(kind, str(order_id), data or {})
+                except Exception as exc:  # noqa: BLE001  (recorded and retried next run)
+                    failed += 1
+                    logger.warning("store outbox job %s (%s) failed: %s", job_id, kind, exc)
+                    cur.execute(
+                        "update store_pay.outbox set tries = tries + 1, last_error = %s where id = %s",
+                        [str(exc)[:500], job_id],
+                    )
+                else:
+                    done += 1
+                    cur.execute("update store_pay.outbox set done_at = now(), tries = tries + 1 where id = %s", [job_id])
+    return {"done": done, "failed": failed}
