@@ -1,0 +1,117 @@
+/*
+ * Button interaction layer: one place that decides how every clickable thing
+ * on the site responds to hover and press.
+ *
+ * Rules
+ * - Press depth depends on the role: big buttons 97%, chips 95%, icon buttons 90%.
+ * - Uses the individual `scale` / `translate` / `rotate` properties so it never
+ *   overwrites a component's own `transform` (e.g. Magnetic, layout animations).
+ * - Hover changes colour only, never position or size (design rule: no hover
+ *   animations, no animated arrows). Movement is reserved for press feedback.
+ * - Pressing is quicker (100ms) than releasing (200ms), which reads as "snappy".
+ * - Selectors are prefixed with `html` so this layer wins over component CSS
+ *   that loads later (lazy routes), without needing !important.
+ */
+
+/* ---------- Shared transition for every interactive role ---------- */
+html :is(
+  .btn, .primary, .secondary, .chip-root, .chip, .cat-tab, .size-tile, .card-size-chip, .kid,
+  .stepper-btn, .action-icon-btn, .btn-icon, .action-account-btn, .bag-close-btn, .sheet-close-btn,
+  .sheet-close-floating, .size-guide-close, .mobile-menu-trigger, .icon-btn,
+  .link-button, .text-button, .plain-link, .checkout-back-link, .step-back-btn,
+  .action-signin-link, .back, .cell-link, .undo-btn, .bag-remove-link, .size-guide-trigger,
+  .pill-change-link, .hero-change-school-link, .step-edit-btn, .nav-link, .sheet-nav-item
+) {
+  transition-property: background-color, border-color, color, box-shadow, opacity,
+    scale, translate, rotate, outline-color;
+  transition-duration: var(--duration-fast);
+  transition-timing-function: var(--ease-standard);
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* ---------- Press ---------- */
+html :is(.btn, .primary, .secondary, .kid):active:not(:disabled):not([aria-disabled='true']) {
+  scale: 0.97;
+  transition-duration: 0.1s;
+}
+
+html :is(.chip-root, .chip, .cat-tab, .size-tile, .card-size-chip, .nav-link):active:not(:disabled) {
+  scale: 0.95;
+  transition-duration: 0.1s;
+}
+
+html :is(.stepper-btn, .action-icon-btn, .btn-icon, .action-account-btn, .bag-close-btn, .sheet-close-btn,
+  .sheet-close-floating, .size-guide-close, .mobile-menu-trigger, .icon-btn):active:not(:disabled) {
+  scale: 0.9;
+  transition-duration: 0.1s;
+}
+
+/* Text links don't shrink; they dim briefly instead */
+html :is(.link-button, .text-button, .plain-link, .checkout-back-link, .step-back-btn,
+  .action-signin-link, .back, .cell-link, .undo-btn, .bag-remove-link, .size-guide-trigger,
+  .pill-change-link, .hero-change-school-link, .step-edit-btn, .btn-text):active {
+  opacity: 0.6;
+  transition-duration: 0.1s;
+}
+
+/* ---------- Text links: underline fades in under the words ---------- */
+html :is(.link-button, .text-button, .action-signin-link, .back, .cell-link, .btn-text) {
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+  text-decoration-color: transparent;
+  transition-property: color, opacity, text-decoration-color;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  /* Underline appears */
+  html :is(.link-button, .text-button, .action-signin-link, .back, .cell-link, .btn-text):hover {
+    text-decoration-color: currentColor;
+  }
+
+  /* Close buttons: tinted square behind the X. Hover never moves anything. */
+  html :is(.bag-close-btn, .sheet-close-btn, .size-guide-close):hover {
+    background-color: var(--paper-sunk);
+  }
+
+  /* Icon buttons on the navy header get a lighter navy square */
+  html :is(.mobile-menu-trigger, .action-account-btn):hover {
+    background-color: var(--bar-field);
+  }
+
+  /* Admin filter chips take the brand colour on hover */
+  html .chip:hover:not(.active) {
+    border-color: var(--brand);
+    color: var(--brand);
+  }
+}
+
+/* Spinner and loading buttons never shrink */
+html :is(.btn-loading, .is-paying):active {
+  scale: 1;
+}
+
+/* ---------- Reduced motion: colour changes only, no movement ---------- */
+@media (prefers-reduced-motion: reduce) {
+  html :is(
+    .btn, .primary, .secondary, .chip-root, .chip, .cat-tab, .size-tile, .card-size-chip, .kid,
+    .stepper-btn, .action-icon-btn, .action-account-btn, .bag-close-btn, .sheet-close-btn,
+    .sheet-close-floating, .size-guide-close, .mobile-menu-trigger, .icon-btn, .nav-link
+  ):active {
+    scale: none;
+  }
+}
+
+/* Dot that flies from an add button to the bag (motion/flyToBag.ts) */
+.fly-to-bag-dot {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background-color: var(--highlight);
+  pointer-events: none;
+  z-index: 1000;
+  will-change: transform;
+}

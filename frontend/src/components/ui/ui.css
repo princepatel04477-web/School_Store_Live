@@ -1,0 +1,398 @@
+/* UI Components Styles */
+
+/* ================== Button ================== */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  font-family: var(--font-body);
+  font-weight: 500;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: background-color var(--duration-micro) var(--ease-spring),
+              color var(--duration-micro) var(--ease-spring),
+              border-color var(--duration-micro) var(--ease-spring),
+              transform var(--duration-micro) var(--ease-spring);
+  text-decoration: none;
+  min-height: 48px;
+  min-width: 44px;
+  padding: 0 var(--space-6);
+  box-sizing: border-box;
+  user-select: none;
+  position: relative;
+}
+
+.btn-md {
+  font-size: var(--text-base);
+  height: 48px;
+}
+
+.btn-lg {
+  font-size: var(--text-lg);
+  height: 56px;
+  padding: 0 var(--space-8);
+}
+
+.btn-primary,
+.primary,
+button.primary {
+  background-color: var(--brand);
+  color: var(--paper-raised);
+  border: 1px solid var(--brand);
+  border-radius: 6px;
+  font-family: var(--font-body);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard),
+              border-color var(--duration-fast) var(--ease-standard),
+              transform var(--duration-fast) var(--ease-standard),
+              box-shadow var(--duration-fast) var(--ease-standard);
+}
+
+.btn-primary:hover:not(:disabled),
+.primary:hover:not(:disabled),
+button.primary:hover:not(:disabled) {
+  background-color: var(--brand-deep);
+  border-color: var(--brand-deep);
+  color: var(--paper-raised);
+}
+
+.btn-primary:active:not(:disabled),
+.primary:active:not(:disabled),
+button.primary:active:not(:disabled) {
+  /* press scale for every button lives in motion/interactions.css */
+  background-color: var(--brand-deep);
+  border-color: var(--brand-deep);
+}
+
+/* Hover: the highlight fills in left to right behind the label. Colour only, nothing
+   moves. --highlight-ink keeps the white label at 6:1 throughout. Mouse only. */
+.btn-primary {
+  isolation: isolate;
+  overflow: hidden;
+}
+
+.btn-primary::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-color: var(--highlight-ink);
+  clip-path: inset(0 100% 0 0);
+  transition: clip-path 0.35s var(--ease-standard);
+  pointer-events: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .btn-primary:hover:not(:disabled)::before {
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn-primary::before {
+    transition: none;
+  }
+}
+
+.btn-outline:active:not(:disabled) {
+  background-color: var(--paper-sunk);
+}
+
+.btn-primary:focus-visible,
+.primary:focus-visible,
+button.primary:focus-visible,
+.btn:focus-visible {
+  outline: 2px solid var(--highlight);
+  outline-offset: 2px;
+}
+
+.btn-outline {
+  background-color: transparent;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+/* Secondary: border and text take the highlight on mouse hover. No fill. */
+@media (hover: hover) and (pointer: fine) {
+  .btn-outline:hover:not(:disabled) {
+    border-color: var(--highlight);
+    color: var(--highlight-ink);
+  }
+}
+
+.btn-text {
+  background-color: transparent;
+  color: var(--brand);
+  border-color: transparent;
+  padding: 0 var(--space-2);
+  min-height: 44px;
+}
+
+.btn-text:hover:not(:disabled) {
+  color: var(--brand-deep);
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.btn-loading {
+  position: relative;
+}
+
+.btn-content-hidden {
+  visibility: hidden;
+}
+
+.btn-spinner {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ================== Input ================== */
+.input-field-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  text-align: left;
+  width: 100%;
+}
+
+.input-label {
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.input-box-wrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.input-leading-icon {
+  position: absolute;
+  left: var(--space-3);
+  display: flex;
+  align-items: center;
+  color: var(--ink-faint);
+  pointer-events: none;
+}
+
+.input-control {
+  width: 100%;
+  height: 48px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background-color: var(--paper-raised);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: var(--text-base);
+  padding: 0 var(--space-4);
+  transition: border-color var(--duration-micro) var(--ease-spring);
+}
+
+.input-control.has-leading {
+  padding-left: calc(var(--space-3) + 24px + var(--space-2));
+}
+
+.input-control::placeholder {
+  color: var(--ink-faint);
+}
+
+.input-control:hover:not(:disabled) {
+  border-color: var(--ink-soft);
+}
+
+.input-control:focus {
+  border-color: var(--brand);
+}
+
+.input-field-group.has-error .input-control {
+  border-color: var(--danger);
+}
+
+.input-hint {
+  font-size: var(--text-xs);
+  color: var(--ink-soft);
+}
+
+.input-error {
+  font-size: var(--text-xs);
+  color: var(--danger);
+  font-weight: 500;
+}
+
+/* ================== Chip ================== */
+.chip-root {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background-color: var(--paper-raised);
+  color: var(--ink-soft);
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all var(--duration-micro) var(--ease-spring);
+}
+
+.chip-root:hover {
+  border-color: var(--brand);
+  color: var(--brand);
+}
+
+.chip-root.is-selected {
+  background-color: var(--brand);
+  border-color: var(--brand);
+  color: var(--paper-raised);
+}
+
+/* ================== Skeleton ================== */
+.skeleton-root {
+  background-color: var(--paper-sunk);
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+}
+
+.skeleton-root::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    90deg,
+    transparent 0,
+    rgba(255, 255, 255, 0.45) 50%,
+    transparent 100%
+  );
+  animation: shimmer 1.6s infinite;
+}
+
+@keyframes shimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-root::after {
+    animation: none;
+    display: none;
+  }
+}
+
+
+/* ================== Button states (Button.tsx) ================== */
+/* Every state sits in the same cell; the widest sets the width, so nothing shifts */
+.btn-layers {
+  display: grid;
+  place-items: center;
+}
+
+.btn-layer {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  white-space: nowrap;
+}
+
+.btn-layer[aria-hidden='true'] {
+  pointer-events: none;
+}
+
+.btn-arrow {
+  flex-shrink: 0;
+}
+
+/* Success takes the school's colour: shop pages wear only that colour */
+.btn[data-state='success'],
+.btn[data-state='success']:hover {
+  background-color: var(--brand-deep);
+  border-color: var(--brand-deep);
+  color: var(--on-brand);
+}
+
+.btn[aria-busy='true'],
+.btn[data-state='success'] {
+  cursor: default;
+}
+
+.btn-dots {
+  display: inline-flex;
+  gap: 5px;
+}
+
+.btn-dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: currentColor;
+  animation: btn-dot 0.9s ease-in-out infinite;
+}
+
+.btn-dots i:nth-child(2) { animation-delay: 0.15s; }
+.btn-dots i:nth-child(3) { animation-delay: 0.3s; }
+
+@keyframes btn-dot {
+  0%, 100% { opacity: 0.3; }
+  50% { opacity: 1; }
+}
+
+/* Icon buttons: a faint highlight ring on tap that fades on release */
+.btn-icon,
+.action-icon-btn {
+  outline: 3px solid transparent;
+  outline-offset: 0;
+}
+
+.btn-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.btn-icon:active:not(:disabled),
+.action-icon-btn:active:not(:disabled) {
+  outline-color: var(--highlight-glow);
+  transition-duration: 0s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn-dots i {
+    animation: none;
+    opacity: 0.8;
+  }
+}

@@ -1,0 +1,130 @@
+/* Camera step: the whole camera picture (never cropped or zoomed), a live dotted outline
+   around the person on top of it, instructions in a solid panel below. */
+.measure-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 1300;
+  display: flex;
+  flex-direction: column;
+  background: var(--ink);
+  color: var(--paper);
+}
+
+/* The space above the panel. The picture is fitted inside it at its own shape. */
+.measure-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  container-type: size;
+}
+
+.measure-frame {
+  --measure-aspect: 0.75;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  width: min(100cqw, 100cqh * var(--measure-aspect));
+  height: min(100cqh, 100cqw / var(--measure-aspect));
+}
+
+.measure-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: var(--ink);
+}
+
+/* Live dotted outline around the person, drawn on a canvas the size of the picture */
+.measure-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.measure-panel {
+  flex: none;
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom));
+  background: var(--paper);
+  color: var(--ink);
+  border-top: 1px solid var(--line);
+}
+
+.measure-panel p {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.measure-panel .measure-guide {
+  font-size: var(--text-xl);
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.measure-hold {
+  height: 4px;
+  background: var(--paper-sunk);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.measure-hold span {
+  display: block;
+  height: 100%;
+  background: var(--brand);
+  transform-origin: left center;
+}
+
+.measure-note {
+  color: var(--ink-soft);
+}
+
+.measure-actions {
+  display: flex;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.measure-capture,
+.measure-skip {
+  min-height: 48px;
+  padding: 0 var(--space-6);
+  border-radius: var(--radius-md);
+  font: inherit;
+  font-weight: 600;
+  font-size: var(--text-sm);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+.measure-capture {
+  border: 1px solid var(--brand);
+  background: var(--brand);
+  color: var(--on-brand);
+}
+
+.measure-capture:hover:not(:disabled) {
+  background: var(--brand-deep);
+}
+
+.measure-capture:disabled {
+  opacity: 0.55;
+}
+
+.measure-skip {
+  border: 1px solid var(--line);
+  background: var(--paper-raised);
+  color: var(--ink);
+}
+
+.measure-skip:hover {
+  background: var(--paper-sunk);
+}

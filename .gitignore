@@ -1,0 +1,76 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+ENV/
+env/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Django
+*.log
+local_settings.py
+db.sqlite3
+db.sqlite3-journal
+*.sqlite3
+*.sqlite3-journal
+media/
+staticfiles/
+
+# Node / Frontend
+node_modules/
+dist/
+*.tsbuildinfo
+.vite/
+.env
+.env.local
+.env.*.local
+
+# Infra / runtime data
+pgdata/
+redis/
+*.pid
+*.sock
+
+# Server publishing
+deploy/public.env
+deploy/backup.env
+deploy/*-log.txt
+deploy/*-result.txt
+frontend/dist-local/
+frontend/dist-app/
+dist-app/
+dist-apk/
+*.apk
+*.aab
+
+# Local tooling & brag
+.agents/
+.claude/
+brag-output*/
+skills-lock.json
+
+# start-all.sh marker
+backend/.seeded
+.venv/
+
+# Cloudflare Wrangler: local secrets and local state
+.dev.vars
+.wrangler/
+
+# Android APK build outputs and logs
+dist-apk/
+apk-build.log
+npm-ci.log
+agy-apk*.log
+agy-apk*.txt
+keystore.properties
+*.jks
+*.keystore
+google-services.json

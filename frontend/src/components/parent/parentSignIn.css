@@ -1,0 +1,375 @@
+/* Parent sign-in: a bottom sheet on phones, a centred card on wider screens */
+.psi-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background-color: rgb(21 24 30 / 0.45);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.psi-sheet {
+  width: 100%;
+  max-width: 480px;
+  max-height: 92dvh;
+  overflow-y: auto;
+  background-color: var(--paper-raised);
+  border-radius: 6px 6px 0 0;
+  padding: var(--space-2) var(--space-6) calc(var(--space-6) + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 640px) {
+  .psi-backdrop {
+    align-items: center;
+  }
+  .psi-sheet {
+    border-radius: 6px;
+    padding-bottom: var(--space-8);
+  }
+  .psi-grab {
+    display: none;
+  }
+}
+
+.psi-grab {
+  width: 40px;
+  height: 4px;
+  border-radius: 2px;
+  background-color: var(--line);
+  margin: 0 auto var(--space-3);
+}
+
+.psi-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-2);
+}
+
+.psi-head h2 {
+  margin: 0;
+  font-size: var(--text-2xl);
+}
+
+.psi-close {
+  width: 40px;
+  height: 40px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.psi-body {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.psi-lead {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--ink-soft);
+}
+
+.psi-label {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--ink);
+  margin-top: var(--space-1);
+}
+
+/* Big, thumb-friendly inputs; 16px+ text stops iOS from zooming in */
+.psi-phone {
+  display: flex;
+  align-items: center;
+  height: 56px;
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius-md);
+  background-color: var(--paper-raised);
+  overflow: hidden;
+}
+
+.psi-phone:focus-within,
+.psi-input:focus,
+.psi-otp:focus {
+  border-color: var(--brand);
+  outline: none;
+}
+
+.psi-cc {
+  padding: 0 var(--space-3) 0 var(--space-4);
+  font-weight: 700;
+  font-size: 18px;
+  color: var(--ink-soft);
+  border-right: 1px solid var(--line);
+  height: 100%;
+  display: grid;
+  place-items: center;
+}
+
+.psi-phone input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  padding: 0 var(--space-4);
+  font: inherit;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  background: transparent;
+  color: var(--ink);
+}
+
+.psi-otp {
+  height: 64px;
+  width: 100%;
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius-md);
+  text-align: center;
+  font: inherit;
+  font-size: 30px;
+  font-weight: 800;
+  letter-spacing: 0.5em;
+  padding-left: 0.5em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  background-color: var(--paper-raised);
+}
+
+.psi-input {
+  height: 52px;
+  width: 100%;
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 0 var(--space-4);
+  font: inherit;
+  font-size: 17px;
+  color: var(--ink);
+  background-color: var(--paper-raised);
+}
+
+.psi-cta {
+  width: 100%;
+  height: 52px;
+  margin-top: var(--space-2);
+  font-size: 17px;
+}
+
+.psi-error {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.psi-test {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--ink-soft);
+  background-color: var(--paper);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-3);
+}
+
+.psi-resend {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--ink-soft);
+}
+
+.psi-link {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  font-weight: 700;
+  color: var(--brand);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.psi-other {
+  justify-self: center;
+  margin-top: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.psi-kids {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+
+.psi-kid {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  text-align: left;
+  padding: var(--space-3) var(--space-4);
+  min-height: 72px;
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius-md);
+  background-color: var(--paper-raised);
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.psi-kid:hover,
+.psi-kid:focus-visible {
+  border-color: var(--brand);
+}
+
+.psi-kid-text {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.psi-kid-text strong {
+  font-size: 17px;
+}
+
+.psi-kid-text span {
+  font-size: var(--text-sm);
+  color: var(--ink-soft);
+}
+
+.psi-kid-school {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* First screen: two big ways in, plus a quieter one for returning parents */
+.psi-choice {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  text-align: left;
+  padding: var(--space-4);
+  min-height: 72px;
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius-md);
+  background-color: var(--paper-raised);
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.psi-choice:hover,
+.psi-choice:focus-visible {
+  border-color: var(--brand);
+  outline: none;
+}
+
+.psi-choice-icon {
+  flex: none;
+  color: var(--brand);
+  margin-top: 2px;
+}
+
+.psi-choice-text {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.psi-choice-text strong {
+  font-size: 17px;
+  line-height: 1.3;
+}
+
+.psi-choice-text span {
+  font-size: var(--text-sm);
+  color: var(--ink-soft);
+  line-height: 1.4;
+}
+
+.psi-choice-quiet {
+  min-height: 56px;
+  align-items: center;
+  background-color: var(--paper);
+}
+
+.psi-choice-quiet .psi-choice-text strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.psi-choice-quiet .psi-choice-icon {
+  margin-top: 0;
+}
+
+.psi-password {
+  display: flex;
+  align-items: center;
+  height: 52px;
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius-md);
+  background-color: var(--paper-raised);
+  overflow: hidden;
+}
+
+.psi-password:focus-within {
+  border-color: var(--brand);
+}
+
+.psi-password input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  padding: 0 var(--space-4);
+  font: inherit;
+  font-size: 17px;
+  background: transparent;
+  color: var(--ink);
+}
+
+.psi-reveal {
+  flex: none;
+  height: 100%;
+  min-width: 64px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-left: 1px solid var(--line);
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--brand);
+  cursor: pointer;
+}
+
+.psi-hint {
+  margin: -4px 0 0;
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+.psi-links {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+}
+
+.psi-links .psi-link {
+  min-height: 44px;
+  font-size: var(--text-sm);
+}

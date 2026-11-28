@@ -1,0 +1,156 @@
+/*
+ * Colour system
+ * - Before a school is picked the store wears its own colours: a green accent,
+ *   a navy logo, and four "house" colours used on the home page.
+ * - Once a school is picked, --brand becomes that school's uniform colour
+ *   (set at runtime by theme/schoolTheme.ts) and every page re-tints.
+ * - --brand is a registered property so that change fades instead of snapping.
+ */
+@property --brand {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #2F5D50;
+}
+
+:root {
+  /* Safe areas for native devices */
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+
+  /* Surfaces: cool grey frame, white cards */
+  --paper: #F1F3F5;
+  --paper-raised: #FFFFFF;
+  --paper-sunk: #E6E9ED;
+
+  /* Inks */
+  --ink: #15181E;
+  --ink-soft: #545C66;
+  --ink-faint: #8C939C;
+
+  /* Hairlines */
+  --line: #DCE0E5;
+
+  /* Store anchor: navy. Present in both modes (logo, footer, text accents) */
+  --navy: #14213D;
+
+  /* Active accent: the store green, or the picked school's colour */
+  --brand: #2F5D50;
+  --brand-deep: color-mix(in oklab, var(--brand) 78%, black);
+  --brand-tint: color-mix(in oklab, var(--brand) 10%, white);
+  --on-brand: #FFFFFF;
+
+  /* House colours: home page only, never on shop pages */
+  --house-red: #D7263D;
+  --house-blue: #2E5EAA;
+  --house-green: #13896F;
+  --house-yellow: #F4B400;
+  --on-house-yellow: #15181E;
+
+  /* Small details (hairlines, threads) follow the active accent */
+  --accent: var(--brand);
+  --accent-text: var(--brand-deep);
+
+  /* Store highlight: fixed, does not follow the school colour.
+     --highlight (4.2:1 on white) is for icons, lines, borders and text 24px+ only.
+     Small text, and white text on a green fill, use --highlight-ink (6:1). */
+  --highlight: #2E8B57;
+  --highlight-ink: #23704A;
+  --highlight-soft: rgba(46, 139, 87, 0.10);
+  --highlight-glow: rgba(46, 139, 87, 0.35);
+
+  /* Feedback */
+  --danger: #B42318;
+
+  /* Emerald Stage Tokens (P1 Stage) */
+  --emerald-bg: #0E5E3E;
+  --emerald-circle-outer: #11704B;
+  --emerald-circle-inner: #14825A;
+  --emerald-soft-green: #CDEBDC;
+  --emerald-saffron: #FFB766;
+  --emerald-sparkle: #FFD964;
+  --emerald-dark: #12352A;
+  --tricolour-saffron: #FF9933;
+  --tricolour-white: #FFFFFF;
+  --tricolour-green: #138808;
+
+  /* Typography: Headings "Baloo 2", Body "Nunito" */
+  --font-heading: 'Baloo 2', 'Baloo Bhai 2', 'Noto Sans Devanagari', 'Noto Sans Gujarati', sans-serif;
+  --font-display: 'Baloo 2', 'Baloo Bhai 2', 'Anek Latin', 'Noto Sans Gujarati', 'Noto Sans Devanagari', sans-serif;
+  --font-body: 'Nunito', 'Anek Latin', 'Noto Sans Gujarati', 'Noto Sans Devanagari', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --stretch-condensed: 75%;
+  --stretch-numeric: 82%;
+
+  /* Fluid Type Scale */
+  --text-xs: clamp(11px, 0.65rem + 0.15vw, 12px);            /* 11-12px (px: the root size is 15px) */
+  --text-sm: clamp(0.8125rem, 0.78rem + 0.15vw, 0.875rem);  /* 13-14px */
+  --text-base: clamp(0.9375rem, 0.9rem + 0.2vw, 1rem);      /* 15-16px */
+  --text-lg: clamp(1.0625rem, 1rem + 0.3vw, 1.125rem);      /* 17-18px */
+  --text-xl: clamp(1.25rem, 1.15rem + 0.5vw, 1.375rem);     /* 20-22px */
+  --text-2xl: clamp(1.5rem, 1.35rem + 0.75vw, 1.75rem);     /* 24-28px */
+  --text-3xl: clamp(1.875rem, 1.65rem + 1.1vw, 2.25rem);    /* 30-36px */
+  --text-4xl: clamp(2.25rem, 1.95rem + 1.5vw, 3rem);        /* 36-48px */
+  --text-5xl: clamp(2.5rem, 2rem + 2.5vw, 4rem);           /* 40-64px */
+
+  /* Spacing Scale (8px base) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --space-24: 96px;
+  --space-32: 128px;
+
+  /* Container & Gutters */
+  /* Content width grows with the screen: 1200px on laptops, up to 1440px on big
+     screens (84% of the window), so wide monitors aren't left with empty margins.
+     Phones and tablets are narrower than 1200px and use the full width less --gutter. */
+  --max-width: clamp(1200px, 84vw, 1440px);
+  --gutter: clamp(16px, 4vw, 48px);
+  --section-padding: clamp(56px, 8vw, 128px);
+
+  /* Radii */
+  --radius-sm: 3px;
+  --radius-md: 4px;    /* Inputs and buttons: crisp, near-square */
+  --radius-lg: 6px;    /* Cards */
+  --radius-full: 999px; /* Chips & Badges */
+
+  /* No drop shadows anywhere: depth comes from borders and surface colour */
+  --shadow-sm: none;
+  --shadow-md: none;
+
+  /* School colour change: slow and even, so it reads as a fade, not a snap.
+     Symmetric ease-in-out instead of the site's fast-start curve, which would
+     do most of the change in the first few frames. */
+  --duration-retint: 1.2s;
+  --ease-retint: cubic-bezier(0.45, 0, 0.55, 1);
+
+  /* Vertical rhythm between page sections */
+  --section-gap: clamp(64px, 9vw, 128px);
+
+  /* Motion Durations & Easing (Exact brief specification) */
+  --ease-standard: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
+  --duration-fast: 0.2s;
+  --duration-base: 0.5s;
+  --duration-slow: 0.9s;
+  --duration-micro: 0.2s;
+  --duration-ui: 0.2s;
+  --duration-reveal: 0.5s;
+  --duration-thread: 0.9s;
+}
+
+/* The school colour fades in when a parent picks a school */
+html {
+  transition: --brand var(--duration-retint) var(--ease-retint);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    transition: none;
+  }
+}

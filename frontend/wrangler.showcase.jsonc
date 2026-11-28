@@ -1,0 +1,30 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // The showcase store: everything on Cloudflare, no store server needed (see worker/showcase.js).
+  // Release: vite build, refresh worker/showcase-photos.json, then
+  //   npx wrangler deploy -c wrangler.showcase.jsonc
+  "name": "schoolstore-showcase",
+  "workers_dev": false,
+  "preview_urls": false,
+  "main": "worker/showcase.js",
+  "compatibility_date": "2026-09-01",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": true
+  },
+  // Orders placed in the showcase, kept for 90 days. SHOWCASE_SECRET signs sessions.
+  "kv_namespaces": [{ "binding": "ORDERS", "id": "08e34c8b7a52456386f743a9d1f9f91e" }],
+  // Retail shops and their school requests (see worker/showcaseRetail.js). Logos are kept in ORDERS.
+  // Schema: worker/migrations. Apply with: npx wrangler d1 migrations apply schoolstore-showcase --remote -c wrangler.showcase.jsonc
+  // The Boss signs in with the BOSS_USERNAME and BOSS_PASSWORD secrets (wrangler secret put).
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "schoolstore-showcase",
+      "database_id": "730df6ea-44bb-4ba0-be1e-be10ac5059bc",
+      "migrations_dir": "worker/migrations"
+    }
+  ]
+}

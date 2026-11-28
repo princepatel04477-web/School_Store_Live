@@ -1,0 +1,870 @@
+/* Header and Footer Component Styles */
+
+.skip-link {
+  position: absolute;
+  top: -100px;
+  left: var(--space-4);
+  background-color: var(--brand);
+  color: var(--paper-raised);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-md);
+  font-weight: 500;
+  z-index: 100;
+  transition: top var(--duration-micro) var(--ease-spring);
+}
+
+.skip-link:focus {
+  top: var(--space-4);
+}
+
+/* ================== Navy header block ================== */
+/* The utility bar and the main bar are store navy on every page, whatever school
+   is picked, with white text. These tokens keep the two in step. */
+.utility-bar,
+.site-header {
+  --bar-ink: var(--paper-raised);
+  --bar-soft: color-mix(in oklab, var(--paper-raised) 74%, var(--navy));
+  --bar-line: color-mix(in oklab, var(--paper-raised) 18%, var(--navy));
+  --bar-field: color-mix(in oklab, var(--paper-raised) 9%, var(--navy));
+}
+
+/* ================== Utility bar ================== */
+/* A thin line of small links above the main bar, a shade deeper. It scrolls away with the page. */
+.utility-bar {
+  background-color: color-mix(in oklab, var(--navy) 82%, black);
+  font-size: var(--text-xs);
+  color: var(--bar-soft);
+}
+
+.utility-inner {
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.utility-lang {
+  background: none;
+  border: 0;
+  padding: var(--space-2) 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--duration-fast) var(--ease-standard);
+}
+
+.utility-right {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
+.utility-link {
+  color: inherit;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: color var(--duration-fast) var(--ease-standard);
+}
+
+.utility-lang:hover,
+.utility-link:hover {
+  color: var(--bar-ink);
+}
+
+.utility-phone {
+  white-space: nowrap;
+  padding-left: var(--space-6);
+  border-left: 1px solid var(--bar-line);
+}
+
+.utility-phone a {
+  color: var(--bar-ink);
+  font-weight: 600;
+}
+
+/* The picked school, at the start of the utility links */
+.selected-school-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 2px var(--space-6) 2px 0;
+  border-right: 1px solid var(--bar-line);
+  white-space: nowrap;
+  min-width: 0;
+}
+
+/* One slow pulse when a school is picked, to confirm the choice */
+.selected-school-pill.is-confirming {
+  animation: pill-confirm 1.6s var(--ease-retint) 1;
+}
+
+@keyframes pill-confirm {
+  0%   { background-color: var(--highlight-glow); }
+  100% { background-color: transparent; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .selected-school-pill.is-confirming {
+    animation: none;
+  }
+}
+
+.pill-school-info {
+  font-weight: 500;
+  color: var(--bar-ink);
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pill-change-link {
+  color: var(--bar-ink);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  flex-shrink: 0;
+}
+
+/* ================== Header ================== */
+/* 60px everywhere: the shop's sticky category tabs sit right under it (flow.css) */
+.site-header {
+  position: sticky;
+  top: 0;
+  left: 0;
+  right: 0;
+  padding-inline: 0;
+  height: 60px;
+  background-color: var(--navy);
+  color: var(--bar-ink);
+  z-index: 40;
+}
+
+.header-inner {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: clamp(8px, 1.5vw, 16px);
+}
+
+.brand-group {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: clamp(12px, 1.6vw, 24px);
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+.site-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--ink);
+  text-decoration: none;
+  white-space: nowrap;
+  /* May shrink on narrow phones so the wordmark is cut off, never painted under the buttons */
+  min-width: 0;
+}
+
+.site-brand:hover {
+  color: var(--ink);
+}
+
+/* On the navy bar the mark turns white with a navy letter, and the wordmark white */
+.site-header .site-brand .brand-mark {
+  background-color: var(--paper-raised);
+  color: var(--navy);
+}
+
+.site-header .brand-wordmark {
+  color: var(--bar-ink);
+}
+
+/* The logo stays store navy on every page, whatever school is picked.
+   Scoped so the older .brand-mark rule in styles.css can't win. */
+.site-brand .brand-mark,
+.footer-brand .brand-mark {
+  flex-shrink: 0;
+  background-color: var(--navy);
+  color: var(--paper-raised);
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-md);
+  display: inline-grid;
+  place-items: center;
+  font-family: var(--font-display);
+  font-size: 21px;
+  font-weight: 800;
+  font-stretch: 80%;
+}
+
+.brand-wordmark {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--font-display);
+  font-size: var(--text-2xl);
+  font-weight: 800;
+  font-stretch: 112%;
+  letter-spacing: -0.02em;
+  color: var(--navy);
+}
+
+/* Hairline between the brand and the categories */
+.header-divider {
+  display: none;
+  width: 1px;
+  height: 24px;
+  background-color: var(--bar-line);
+  flex-shrink: 0;
+}
+
+/* Desktop categories: full-height tabs, the active one underlined on the header's edge */
+.desktop-nav {
+  display: none;
+  height: 100%;
+  align-items: stretch;
+  gap: clamp(12px, 1.4vw, 24px);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.nav-link {
+  position: relative;
+  display: flex;
+  align-items: center;
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--bar-soft);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: color var(--duration-fast) var(--ease-standard);
+}
+
+.nav-link::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background-color: transparent;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+.nav-link:hover {
+  color: var(--bar-ink);
+}
+
+.nav-link.is-active {
+  color: var(--bar-ink);
+  font-weight: 600;
+}
+
+.nav-link.is-active::after {
+  background-color: var(--bar-ink);
+}
+
+/* Actions right */
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: clamp(4px, 1vw, 12px);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* Reads as a search field; opens the school search */
+.header-search-field {
+  display: none;
+  align-items: center;
+  gap: var(--space-2);
+  width: clamp(150px, 14vw, 210px);
+  height: 40px;
+  padding: 0 var(--space-3);
+  background-color: var(--bar-field);
+  border: 1px solid var(--bar-line);
+  border-radius: var(--radius-md);
+  color: var(--bar-soft);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+  transition: border-color var(--duration-fast) var(--ease-standard);
+}
+
+.header-search-field svg {
+  color: var(--bar-soft);
+  flex-shrink: 0;
+}
+
+.header-search-field:hover {
+  border-color: var(--bar-soft);
+}
+
+.action-icon-btn {
+  background: transparent;
+  border: none;
+  color: var(--bar-ink);
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-md);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  position: relative;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+  flex-shrink: 0;
+}
+
+.action-icon-btn:hover {
+  background-color: var(--bar-field);
+}
+
+.action-signin-link {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--bar-ink);
+  padding: var(--space-2) var(--space-3);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.action-account-btn {
+  color: var(--bar-ink);
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-md);
+  display: inline-grid;
+  place-items: center;
+}
+
+.mobile-profile-btn {
+  display: none;
+  color: var(--bar-ink);
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-md);
+  place-items: center;
+}
+
+.bag-btn {
+  position: relative;
+}
+
+.bag-count-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  /* Ink, not --highlight: the count is 11px white text */
+  /* White on the navy bar, with a navy number */
+  background-color: var(--paper-raised);
+  color: var(--navy);
+  font-size: 11px;
+  font-weight: 600;
+  min-width: 18px;
+  height: 18px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  overflow: hidden;
+}
+
+.bag-count-digit {
+  display: inline-block;
+  font-variant-numeric: tabular-nums;
+}
+
+.bag-icon-wrap {
+  display: inline-grid;
+  place-items: center;
+  transform-origin: 50% 20%;
+}
+
+.mobile-menu-trigger {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-md);
+  color: var(--bar-ink);
+  width: 44px;
+  height: 44px;
+  cursor: pointer;
+}
+
+/* ================== Phone menu: full screen ================== */
+.mobile-menu-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background-color: var(--paper);
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.sheet-top {
+  height: 60px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+}
+
+.sheet-close-btn {
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-md);
+  color: var(--ink);
+  width: 44px;
+  height: 44px;
+  margin-right: -10px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.sheet-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: var(--space-8);
+}
+
+.sheet-nav-links {
+  display: flex;
+  flex-direction: column;
+}
+
+.sheet-nav-item {
+  display: grid;
+  grid-template-columns: 2.25rem 1fr auto;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 64px;
+  color: var(--navy);
+  text-decoration: none;
+  border-bottom: 1px solid var(--line);
+  transition: color var(--duration-fast) var(--ease-standard);
+}
+
+.sheet-nav-item:hover {
+  color: var(--brand);
+}
+
+.sheet-index {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-faint);
+}
+
+.sheet-nav-label {
+  font-family: var(--font-display);
+  font-size: var(--text-3xl);
+  font-weight: 800;
+  font-stretch: var(--stretch-condensed);
+  text-transform: uppercase;
+  line-height: 1;
+}
+
+.sheet-nav-item svg {
+  color: var(--ink-soft);
+}
+
+/* Smaller links: two columns of plain rows */
+.sheet-secondary {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: var(--space-4);
+  padding-top: var(--space-4);
+}
+
+.sheet-secondary-item {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  font-size: var(--text-base);
+  color: var(--ink-soft);
+  text-decoration: none;
+  border-bottom: 1px solid var(--line);
+  transition: color var(--duration-fast) var(--ease-standard);
+}
+
+.sheet-secondary-item:hover {
+  color: var(--brand);
+}
+
+.sheet-lang-item {
+  grid-column: 1 / -1;
+  background: none;
+  border-width: 0 0 1px;
+  border-style: solid;
+  border-color: var(--line);
+  padding: 0;
+  text-align: left;
+  font: inherit;
+  font-size: var(--text-base);
+  cursor: pointer;
+}
+
+.sheet-footer {
+  margin-top: auto;
+  padding-top: var(--space-8);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sheet-contact-link {
+  font-family: var(--font-display);
+  font-size: var(--text-2xl);
+  font-weight: 700;
+  color: var(--brand);
+}
+
+/* ================== Breakpoints ================== */
+.action-search-btn {
+  display: inline-grid;
+}
+
+@media (max-width: 1023px) {
+  .mobile-menu-trigger {
+    display: inline-grid;
+  }
+}
+
+@media (min-width: 1024px) {
+  .header-divider {
+    display: block;
+  }
+  .desktop-nav {
+    display: flex;
+  }
+  .header-search-field {
+    display: inline-flex;
+  }
+  .action-search-btn {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  /* Phones: the language line only. Size guide, help and the school live in the menu. */
+  .utility-right {
+    display: none;
+  }
+  .utility-inner {
+    min-height: 44px;
+  }
+  .utility-lang {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+  /* Keep a profile shortcut beside search and the bag. The menu retains its
+     sign-in/account link as well. */
+  .action-signin-link,
+  .action-account-btn {
+    display: none;
+  }
+  .mobile-profile-btn {
+    display: inline-grid;
+  }
+  .brand-wordmark {
+    font-size: var(--text-xl);
+  }
+  .header-actions {
+    gap: 0;
+  }
+  /* Keep the 44px touch targets and let the outer two reach into the side gutter */
+  .mobile-menu-trigger {
+    margin-left: -12px;
+  }
+  .bag-btn {
+    margin-right: -12px;
+  }
+  .footer-legal-links a,
+  .plain-link {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+}
+
+@media (max-width: 380px) {
+  .brand-wordmark {
+    font-size: var(--text-lg);
+  }
+}
+
+/* Shop, checkout and other inner pages carry a back button and a menu button
+   as well: there the word cannot fit and showed as "School...". The S mark
+   alone is the logo on those bars. */
+@media (max-width: 440px) {
+  .header-inner:has(.header-back-btn) .brand-wordmark {
+    display: none;
+  }
+}
+
+/* ================== Footer ================== */
+/* Store navy on every page. Columns sit between hairlines, the wordmark runs full width. */
+.site-footer {
+  --footer-ink: var(--paper-raised);
+  --footer-soft: color-mix(in oklab, var(--paper-raised) 72%, var(--navy));
+  --footer-line: color-mix(in oklab, var(--paper-raised) 16%, var(--navy));
+  background-color: var(--navy);
+  color: var(--footer-soft);
+  padding-top: var(--space-16);
+  padding-bottom: var(--space-6);
+  margin-top: calc(var(--section-gap) / 2);
+}
+
+.footer-top {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  padding-bottom: var(--space-12);
+}
+
+@media (min-width: 768px) {
+  .footer-top {
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: flex-start;
+  }
+}
+
+.footer-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  text-decoration: none;
+}
+
+/* On navy the mark turns paper with a navy letter */
+.footer-brand .brand-mark {
+  background-color: var(--paper-raised);
+  color: var(--navy);
+}
+
+.footer-brand-name {
+  font-family: var(--font-display);
+  font-size: var(--text-2xl);
+  font-weight: 800;
+  font-stretch: 112%;
+  letter-spacing: -0.02em;
+  color: var(--footer-ink);
+}
+
+.footer-contact {
+  max-width: 420px;
+}
+
+/* Phones: Shop and Help side by side, About us under them */
+.footer-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-top: 1px solid var(--footer-line);
+}
+
+.footer-col {
+  padding: var(--space-6) 0;
+  border-bottom: 1px solid var(--footer-line);
+}
+
+.footer-col:nth-child(2) {
+  padding-left: var(--space-4);
+  border-left: 1px solid var(--footer-line);
+}
+
+.footer-col:last-child {
+  grid-column: 1 / -1;
+}
+
+@media (min-width: 768px) {
+  .footer-grid {
+    grid-template-columns: repeat(3, 1fr);
+    border-bottom: 1px solid var(--footer-line);
+  }
+  .footer-col,
+  .footer-col:nth-child(2) {
+    padding: var(--space-8) var(--space-6);
+    border-bottom: 0;
+  }
+  .footer-col:last-child {
+    grid-column: auto;
+  }
+  .footer-col:first-child {
+    padding-left: 0;
+  }
+  .footer-col + .footer-col {
+    border-left: 1px solid var(--footer-line);
+  }
+}
+
+.footer-title {
+  font-family: var(--font-body);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--footer-soft);
+  margin: 0 0 var(--space-4);
+}
+
+.footer-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.footer-list a {
+  color: var(--footer-soft);
+  font-size: var(--text-base);
+  text-decoration: none;
+  transition: color var(--duration-fast) var(--ease-standard);
+}
+
+.footer-list a:hover {
+  color: var(--footer-ink);
+}
+
+/* Phones: taller rows so each link is an easy thumb target */
+@media (max-width: 640px) {
+  .footer-list {
+    gap: 0;
+  }
+  .footer-list a {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 10px 0;
+  }
+}
+
+.footer-hours {
+  font-size: var(--text-sm);
+  margin: 0 0 var(--space-4);
+}
+
+.footer-contact-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4) var(--space-8);
+  margin-bottom: var(--space-4);
+}
+
+.footer-label {
+  display: block;
+  font-size: var(--text-xs);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  margin-bottom: 2px;
+}
+
+.footer-contact-value {
+  font-family: var(--font-display);
+  font-size: var(--text-xl);
+  font-weight: 700;
+  color: var(--footer-ink);
+  text-decoration: none;
+  transition: color var(--duration-fast) var(--ease-standard);
+}
+
+.footer-contact-value:hover {
+  color: var(--footer-soft);
+}
+
+.footer-address {
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+
+/* Full-width wordmark; the SVG stretches the name to the container's width */
+.footer-wordmark {
+  padding-block: var(--space-8) var(--space-4);
+}
+
+.footer-wordmark svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.footer-wordmark text {
+  font-family: var(--font-display);
+  font-size: 180px;
+  font-weight: 800;
+  font-stretch: var(--stretch-condensed);
+  text-transform: uppercase;
+  fill: color-mix(in oklab, var(--paper-raised) 14%, var(--navy));
+}
+
+.footer-bottom-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--footer-line);
+  font-size: var(--text-xs);
+}
+
+@media (min-width: 768px) {
+  .footer-bottom-row {
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: center;
+  }
+}
+
+.footer-copyright,
+.footer-hours,
+.footer-address {
+  color: var(--footer-soft);
+}
+
+.footer-copyright {
+  margin: 0;
+}
+
+.footer-legal-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-6);
+}
+
+.footer-legal-links a {
+  color: var(--footer-soft);
+  transition: color var(--duration-fast) var(--ease-standard);
+}
+
+.footer-legal-links a:hover {
+  color: var(--footer-ink);
+}
+
+/* Shared small link style (the home page uses it too) */
+.plain-link {
+  display: block;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--brand);
+  text-decoration: none;
+}
+
+.plain-link:hover {
+  text-decoration: underline;
+}

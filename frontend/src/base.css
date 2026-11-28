@@ -1,0 +1,284 @@
+/* Self-hosted fonts: Anek Latin, one variable family (weight 100-800, width 75-125%).
+   Licensed under the SIL Open Font License, see /fonts/anek-latin-OFL.txt */
+@font-face {
+  font-family: 'Anek Latin';
+  font-style: normal;
+  font-weight: 100 800;
+  font-stretch: 75% 125%;
+  font-display: swap;
+  src: url('/fonts/anek-latin.woff2') format('woff2-variations');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* Latin Extended, which also carries the rupee sign (U+20B9) */
+@font-face {
+  font-family: 'Anek Latin';
+  font-style: normal;
+  font-weight: 100 800;
+  font-stretch: 75% 125%;
+  font-display: swap;
+  src: url('/fonts/anek-latin-ext.woff2') format('woff2-variations');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+/* Baloo 2 - Latin & Devanagari */
+@font-face {
+  font-family: 'Baloo 2';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('/fonts/baloo-2-700.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Baloo 2';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('/fonts/baloo-2-devanagari-700.woff2') format('woff2');
+  unicode-range: U+0900-097F, U+1CD0-1CF9, U+200C-200D, U+20A8, U+20B9, U+20F0, U+25CC, U+A830-A839, U+A8E0-A8FF;
+}
+@font-face {
+  font-family: 'Baloo 2';
+  font-style: normal;
+  font-weight: 800;
+  font-display: swap;
+  src: url('/fonts/baloo-2-800.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Baloo 2';
+  font-style: normal;
+  font-weight: 800;
+  font-display: swap;
+  src: url('/fonts/baloo-2-devanagari-800.woff2') format('woff2');
+  unicode-range: U+0900-097F, U+1CD0-1CF9, U+200C-200D, U+20A8, U+20B9, U+20F0, U+25CC, U+A830-A839, U+A8E0-A8FF;
+}
+
+/* Baloo Bhai 2 - Gujarati */
+@font-face {
+  font-family: 'Baloo Bhai 2';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('/fonts/baloo-bhai-2-gujarati-700.woff2') format('woff2');
+  unicode-range: U+0A80-0AFF, U+200C-200D, U+20B9, U+25CC, U+A830-A839;
+}
+@font-face {
+  font-family: 'Baloo Bhai 2';
+  font-style: normal;
+  font-weight: 800;
+  font-display: swap;
+  src: url('/fonts/baloo-bhai-2-gujarati-800.woff2') format('woff2');
+  unicode-range: U+0A80-0AFF, U+200C-200D, U+20B9, U+25CC, U+A830-A839;
+}
+
+/* Nunito - Body */
+@font-face {
+  font-family: 'Nunito';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('/fonts/nunito-600.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Nunito';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('/fonts/nunito-700.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Nunito';
+  font-style: normal;
+  font-weight: 800;
+  font-display: swap;
+  src: url('/fonts/nunito-800.woff2') format('woff2');
+}
+
+/* Modern reset & body defaults */
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+* {
+  margin: 0;
+}
+
+body {
+  background-color: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: var(--text-base);
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  min-height: 100vh;
+  min-height: 100svh;
+}
+
+/* Prevent auto-zoom on mobile inputs */
+@media (max-width: 639px) {
+  input, select, textarea {
+    font-size: 16px !important;
+  }
+}
+
+/* Typography styles */
+h1, h2, h3, h4, .display-font {
+  font-family: var(--font-display);
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.1;
+  text-wrap: balance;
+}
+
+h1 {
+  font-size: var(--text-5xl);
+  line-height: 1;
+  letter-spacing: -0.015em;
+}
+
+h2 {
+  font-size: var(--text-3xl);
+  letter-spacing: -0.01em;
+}
+
+h3 {
+  font-size: var(--text-xl);
+  font-weight: 600;
+}
+
+/* Sports-day voice: tall condensed caps. Headings on the home page only. */
+.display-condensed {
+  font-stretch: var(--stretch-condensed);
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0;
+  line-height: 0.9;
+}
+
+/* Prices and sizes read like jersey numbers */
+.numeral {
+  font-stretch: var(--stretch-numeric);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+p {
+  max-width: 68ch;
+  color: var(--ink-soft);
+}
+
+/* Label utility - replaces monospace caps */
+.label {
+  font-family: var(--font-body);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+
+.eyebrow {
+  font-family: var(--font-body);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--brand);
+}
+
+/* Interactive elements & Focus Rings */
+a {
+  color: var(--brand);
+  text-decoration: none;
+  transition: color var(--duration-micro) var(--ease-spring);
+}
+
+a:hover {
+  color: var(--brand-deep);
+}
+
+button, input, select, textarea {
+  font: inherit;
+}
+
+/* Gujarati and Hindi letters join into one another: letter-spacing breaks them apart,
+   and capitals don't exist. Undo both for those languages. */
+:root:is(:lang(gu), :lang(hi)) body * {
+  letter-spacing: normal !important;
+  text-transform: none !important;
+}
+
+:root:is(:lang(gu), :lang(hi)) body {
+  line-height: 1.6;
+}
+
+/* Their vowel marks sit above and below the line: headings set tight for condensed
+   English capitals would collide and get clipped. */
+:root:is(:lang(gu), :lang(hi)) :is(h1, h2, h3, h4, .hero-heading, .display-condensed, .cat-title, .step-heading) {
+  line-height: 1.3 !important;
+}
+
+:root:is(:lang(gu), :lang(hi)) .hero-heading {
+  font-size: clamp(2.25rem, 1.4rem + 4vw, 4.5rem);
+}
+
+:root:is(:lang(gu), :lang(hi)) .hero-heading > * {
+  padding-block: 0.08em;
+}
+
+/* Phones: iOS zooms the whole page into any field under 16px when it is tapped.
+   !important because many forms set their own smaller field size.
+   scroll-margin keeps fields visible when the virtual keyboard pops up or sticky bars are present. */
+input,
+select,
+textarea {
+  scroll-margin-top: 80px;
+  scroll-margin-bottom: 120px;
+}
+
+@media (max-width: 767px) {
+  input:not([type=checkbox]):not([type=radio]):not([type=range]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+a:focus-visible,
+[tabindex]:focus-visible {
+  /* Solid, not the 35% glow: a focus ring needs 3:1 against the page (this is 3.8:1) */
+  outline: 2px solid var(--highlight);
+  outline-offset: 2px;
+}
+
+/* Selection color */
+::selection {
+  background-color: var(--highlight-ink);
+  color: #FFFFFF;
+}
+
+/* Layout Utilities */
+.container {
+  width: 100%;
+  max-width: var(--max-width);
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border-width: 0;
+}

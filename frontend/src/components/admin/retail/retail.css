@@ -1,0 +1,322 @@
+/* Retail shops: the retailer's school requests and the Boss's review of them. */
+
+.retail-logo {
+  width: 72px;
+  height: 72px;
+  flex: none;
+  object-fit: contain;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+
+.retail-logo.small {
+  width: 40px;
+  height: 40px;
+}
+
+.retail-logo-empty {
+  display: grid;
+  place-items: center;
+  font-size: var(--text-xs);
+  color: var(--ink-soft);
+  text-align: center;
+}
+
+.retail-field-error {
+  color: var(--danger);
+  font-size: 12px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.retail-form textarea,
+.retail-reason textarea {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 11px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+  resize: vertical;
+  min-height: 72px;
+}
+
+.retail-form .retail-row {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+  align-items: start;
+}
+
+@media (min-width: 560px) {
+  .retail-form .retail-row {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.retail-logo-pick {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.retail-hint {
+  font-size: 12px;
+  color: var(--ink-soft);
+  text-transform: none;
+  letter-spacing: 0;
+  margin: 0;
+}
+
+.retail-requests {
+  display: grid;
+  gap: 0;
+}
+
+.retail-request {
+  display: grid;
+  gap: 14px;
+  padding: 16px 18px;
+  border-top: 1px solid var(--line);
+}
+
+.retail-request:first-child {
+  border-top: 0;
+}
+
+.retail-request-head {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+
+.retail-request-head h3 {
+  margin: 0 0 4px;
+}
+
+.retail-request-meta {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  min-width: 0;
+}
+
+.retail-request-meta .mono {
+  letter-spacing: 0.5px;
+}
+
+.retail-compare {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 12px;
+  background: var(--paper-sunk);
+  border-radius: var(--radius-md);
+  font-size: 13px;
+}
+
+.retail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.retail-actions .primary,
+.retail-actions .secondary {
+  width: auto;
+}
+
+.retail-reason {
+  display: grid;
+  gap: 8px;
+}
+
+.retail-tabs {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.retail-skeleton-row {
+  display: flex;
+  gap: 14px;
+  padding: 16px 18px;
+  border-top: 1px solid var(--line);
+}
+
+.retail-skeleton-row:first-child {
+  border-top: 0;
+}
+
+.retail-skeleton-lines {
+  flex: 1;
+  display: grid;
+  gap: 8px;
+}
+
+.retail-logo-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.retail-logo-choice legend {
+  padding: 0;
+  margin-bottom: 8px;
+}
+
+.retail-logo-choice label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+
+/* Uniform sets */
+.retail-set-row {
+  color: inherit;
+  text-decoration: none;
+}
+
+.retail-set-row:hover h3 {
+  color: var(--brand);
+}
+
+.retail-mockups {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 16px 18px;
+}
+
+@media (min-width: 640px) {
+  .retail-mockups {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.retail-mockup {
+  margin: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+.retail-mockup img,
+.retail-mockup .retail-mockup-wait {
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  object-fit: cover;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+
+.retail-mockup .retail-mockup-wait {
+  display: grid;
+  place-items: center;
+}
+
+.retail-mockup figcaption {
+  display: grid;
+  gap: 2px;
+  font-size: 13px;
+}
+
+.retail-mockup figcaption .link-button {
+  justify-self: start;
+  padding: 0;
+}
+
+/* The mock-up form sits inside a card, not a modal. */
+.card .retail-form {
+  margin: 0;
+  border: 0;
+  gap: 14px;
+}
+
+.card .retail-form label {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+}
+
+.card .retail-form input:not([type='file']),
+.card .retail-form textarea {
+  width: 100%;
+}
+
+.modal .form-card .retail-logo-choice label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.modal .form-card .retail-logo-choice input {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  margin: 0;
+}
+
+.retail-cloth {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+
+.retail-cloth-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.retail-cloth-photo {
+  position: relative;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+}
+
+.retail-cloth-photo:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.retail-cloth-photo img {
+  display: block;
+  max-width: 100%;
+  max-height: 480px;
+  pointer-events: none;
+}
+
+.retail-cloth-box {
+  position: absolute;
+  border: 2px solid var(--paper-raised);
+  outline: 2px solid var(--danger);
+  pointer-events: none;
+}
+
+.retail-mockup figcaption .retail-actions .secondary {
+  width: auto;
+  flex: 1;
+  justify-content: center;
+}
+
+.retail-mockup figcaption .retail-actions .secondary:disabled {
+  opacity: 0.45;
+}
