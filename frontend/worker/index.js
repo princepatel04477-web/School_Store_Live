@@ -322,6 +322,69 @@ async function checkoutToSupabase(request, env, url, bodyBytes) {
   }
 }
 
+// ---- Phase 4a: the boss dashboard reads from Supabase ----
+//
+// GET /api/panel/boss/{kpis,filters,charts/...}/ run as store_api.boss_* (supabase/store_boss.sql) for
+// callers holding a Supabase access token. Opt-in: only when KV "sb_boss" is "on". Only YYYY-MM-DD dates
+// and UUID filters are sent; anything else, "let Django answer" and any error go to Django unchanged.
+const BOSS_PATHS = {
+  '/api/panel/boss/kpis/': 'boss_kpis',
+  '/api/panel/boss/charts/revenue-profit/': 'boss_revenue_profit',
+  '/api/panel/boss/charts/categories/': 'boss_categories',
+  '/api/panel/boss/charts/cities/': 'boss_cities',
+  '/api/panel/boss/charts/top-schools/': 'boss_top_schools',
+  '/api/panel/boss/charts/top-products/': 'boss_top_products',
+  '/api/panel/boss/charts/stock-categories/': 'boss_stock_categories',
+  '/api/panel/boss/filters/': 'boss_filters',
+};
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+async function bossToSupabase(request, env, url) {
+  if (request.method !== 'GET' || !env.STORE_EDGE_SECRET) return null;
+  const fn = BOSS_PATHS[url.pathname];
+  if (!fn || bearerAlg(request) !== 'ES256') return null;
+  const p = url.searchParams;
+  const args = {};
+  if (fn !== 'boss_filters') {
+    if (!onlyKeys(p, ['date_from', 'from', 'date_to', 'to', 'city', 'school', 'category'])) return null;
+    const from = p.get('date_from') || p.get('from') || '';
+    const to = p.get('date_to') || p.get('to') || '';
+    if ((from && !ISO_DATE.test(from)) || (to && !ISO_DATE.test(to))) return null;
+    args.date_from = from;
+    args.date_to = to;
+    for (const key of ['city', 'school', 'category']) {
+      const v = p.get(key) || '';
+      if (v && !UUID_RE.test(v)) return null;
+      if (v) args[key] = v;
+    }
+  } else if (p.toString()) {
+    return null;
+  }
+  const [origin, switchValue] = await Promise.all([
+    env.CONFIG.get('sb_origin', { cacheTtl: 60 }),
+    env.CONFIG.get('sb_boss', { cacheTtl: 60 }),
+  ]);
+  if (!origin || switchValue !== 'on') return null;
+  try {
+    const rpc = new URL(`/rpc/${fn}`, origin);
+    for (const [k, v] of Object.entries(args)) rpc.searchParams.set(k, v);
+    const res = await fetch(rpc.toString(), {
+      headers: { 'x-store-edge': env.STORE_EDGE_SECRET, Authorization: request.headers.get('Authorization'),
+                 accept: 'application/json' },
+      signal: AbortSignal.timeout(SUPABASE_TIMEOUT_MS),
+    });
+    if (res.status !== 200) return null;
+    const answer = await res.json();
+    if (!answer || ![200, 400, 403].includes(answer.status)) return null;
+    return attachCors(new Response(JSON.stringify(answer.body), {
+      status: answer.status,
+      headers: { 'content-type': 'application/json', 'x-served-by': 'supabase' },
+    }), request);
+  } catch (_) {
+    return null;
+  }
+}
+
 async function forwardToShowcase(env, request, bodyBytes) {
   if (!env.SHOWCASE) return null;
   const init = {
@@ -374,6 +437,10 @@ export default {
 
     if (url.pathname.startsWith('/api/public/')) {
       const sb = await fromSupabase(request, env, url);
+      if (sb) return sb;
+    }
+    if (url.pathname.startsWith('/api/panel/boss/')) {
+      const sb = await bossToSupabase(request, env, url);
       if (sb) return sb;
     }
 
