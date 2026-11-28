@@ -289,3 +289,11 @@ def send_post_delivery_fit_prompts():
     return count
 
 
+
+
+@shared_task(name="orders.run_store_outbox")
+def run_store_outbox():
+    """Follow-up jobs queued by the Supabase payment functions (see orders/store_outbox.py)."""
+    from .store_outbox import run_outbox
+
+    return run_outbox()

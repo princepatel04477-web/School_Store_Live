@@ -308,6 +308,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "orders.reprocess_payment_events",
         "schedule": crontab(minute="*"),  # every minute
     },
+    "run-store-outbox": {
+        "task": "orders.run_store_outbox",
+        "schedule": crontab(minute="*"),  # every minute; jobs queued by Supabase payment functions
+    },
     "sweep-expired-reservations": {
         "task": "orders.sweep_expired_reservations",
         "schedule": crontab(minute="*/5"),  # every 5 minutes

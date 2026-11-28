@@ -206,6 +206,50 @@ async function fromSupabase(request, env, url) {
   }
 }
 
+// ---- Phase 3a: Razorpay's payment notifications (webhook) are processed by Supabase ----
+//
+// store_pay.razorpay_webhook (supabase/store_pay.sql) follows orders/webhooks.py line for line on the
+// same tables. Opt-in: only when KV "sb_payments" is "on". Only a clean 200 from Supabase is used;
+// anything else (bad signature, errors, Supabase down or slow) goes to Django with the original bytes,
+// and Django checks the signature itself. A delivery both sides see is processed once (event id).
+const RAZORPAY_WEBHOOK_PATH = '/api/payments/razorpay/webhook/';
+
+async function webhookToSupabase(request, env, bodyBytes) {
+  if (request.method !== 'POST' || !bodyBytes || !env.STORE_EDGE_SECRET) return null;
+  const [origin, switchValue] = await Promise.all([
+    env.CONFIG.get('sb_origin', { cacheTtl: 60 }),
+    env.CONFIG.get('sb_payments', { cacheTtl: 60 }),
+  ]);
+  if (!origin || switchValue !== 'on') return null;
+  let rawBody;
+  try {
+    rawBody = new TextDecoder('utf-8', { fatal: true }).decode(bodyBytes);
+  } catch (_) {
+    return null;  // not UTF-8: Django checks the signature on the raw bytes
+  }
+  try {
+    const res = await fetch(new URL('/rpc/razorpay_webhook', origin).toString(), {
+      method: 'POST',
+      headers: { 'x-store-edge': env.STORE_EDGE_SECRET, 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({
+        raw_body: rawBody,
+        signature: request.headers.get('X-Razorpay-Signature') || '',
+        event_id: request.headers.get('X-Razorpay-Event-Id') || '',
+      }),
+      signal: AbortSignal.timeout(SUPABASE_TIMEOUT_MS),
+    });
+    if (res.status !== 200) return null;
+    const answer = await res.json();
+    if (!answer || answer.status !== 200) return null;
+    return new Response(JSON.stringify(answer.body), {
+      status: 200,
+      headers: { 'content-type': 'application/json', 'x-served-by': 'supabase' },
+    });
+  } catch (_) {
+    return null;
+  }
+}
+
 async function forwardToShowcase(env, request, bodyBytes) {
   if (!env.SHOWCASE) return null;
   const init = {
@@ -264,6 +308,11 @@ export default {
     const bodyBytes = ['POST', 'PUT', 'PATCH'].includes(request.method)
       ? await request.arrayBuffer()
       : null;
+
+    if (url.pathname === RAZORPAY_WEBHOOK_PATH) {
+      const sb = await webhookToSupabase(request, env, bodyBytes);
+      if (sb) return sb;
+    }
 
     if (isRetail && env.SHOWCASE) {
       try {
