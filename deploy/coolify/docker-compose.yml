@@ -1,11 +1,16 @@
 # School Store TEST COPY on Coolify (the database server). Not the live store.
 #
 # web   Django + the React site (deploy/coolify/Dockerfile), on the test database store_staging
-# auth  its own Supabase Auth (GoTrue), keeping its accounts in store_staging's auth schema
+# store-test-auth  its own Supabase Auth (GoTrue), keeping its accounts in store_staging's auth schema
 # redis cache and Celery broker for this copy only
 #
 # The database itself is the Supabase Postgres container ("db" on the supabase_default network).
 # Secrets are Coolify environment variables, never in git.
+#
+# WARNING: every service name here becomes a host name on supabase_default, the live Supabase
+# network. Never name a service like a live Supabase one (auth, rest, db, storage, meta, studio,
+# kong, realtime, ...): the live gateway would send live traffic to this copy. That happened on
+# 2026-11-28 with a service called "auth".
 services:
   web:
     build:
@@ -27,18 +32,18 @@ services:
       OTP_DEMO_MODE: "1"
       SMS_PROVIDER: ""
       CELERY_TASK_ALWAYS_EAGER: "1"
-      SUPABASE_AUTH_URL: http://auth:9999
+      SUPABASE_AUTH_URL: http://store-test-auth:9999
       SUPABASE_AUTH_ISSUER: ${AUTH_ISSUER}
       SUPABASE_ANON_KEY: ${AUTH_ANON_KEY}
       SUPABASE_SERVICE_ROLE_KEY: ${AUTH_SERVICE_ROLE_KEY}
     depends_on:
       redis:
         condition: service_healthy
-      auth:
+      store-test-auth:
         condition: service_started
     networks: [default, supabase_default]
 
-  auth:
+  store-test-auth:
     image: supabase/gotrue:v2.198.0
     restart: unless-stopped
     environment:
