@@ -1,0 +1,100 @@
+// Run: node frontend/worker/routes.test.mjs
+// Offline check of how the Worker builds its Supabase calls (no network: fetch is replaced).
+import assert from 'node:assert/strict';
+import worker from './index.js';
+
+const SB = 'https://sb-test.trycloudflare.com';
+const DJ = 'https://dj-test.trycloudflare.com';
+const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+const ES = `Bearer ${b64({ alg: 'ES256', kid: 'k' })}.${b64({ sub: 'u' })}.sig`;
+const HS = `Bearer ${b64({ alg: 'HS256' })}.${b64({ user_id: 'u' })}.sig`;
+const ORDER = '11111111-2222-4333-8444-555555555555';
+const CITY = '66666666-7777-4888-9999-000000000000';
+
+function env(flags) {
+  const kv = { origin: DJ, sb_origin: SB, ...flags };
+  return { STORE_EDGE_SECRET: 'edge', CONFIG: { get: async (k) => kv[k] ?? null }, ASSETS: { fetch: async () => new Response('app') } };
+}
+
+let calls = [];
+globalThis.fetch = async (url, init = {}) => {
+  calls.push({ url: String(url), init });
+  if (String(url).startsWith(SB)) {
+    return new Response(JSON.stringify({ status: 200, body: { from: 'supabase' } }), { status: 200 });
+  }
+  return new Response(JSON.stringify({ from: 'django' }), { status: 200, headers: { 'content-type': 'application/json' } });
+};
+
+async function call(method, path, { auth, body, flags } = {}) {
+  calls = [];
+  const headers = { 'content-type': 'application/json' };
+  if (auth) headers.Authorization = auth;
+  const res = await worker.fetch(new Request(`https://school-store.aqualite.workers.dev${path}`, { method, headers, body }), env(flags));
+  return { res, text: await res.text(), calls };
+}
+
+const ON = { sb_boss: 'on', sb_checkout: 'on' };
+
+// Boss: dates and filters pass through; token forwarded; answered by Supabase.
+let r = await call('GET', `/api/panel/boss/kpis/?date_from=2026-11-01&city=${CITY}`, { auth: ES, flags: ON });
+let u = new URL(r.calls[0].url);
+assert.equal(u.origin + u.pathname, `${SB}/rpc/boss_kpis`);
+assert.equal(u.searchParams.get('date_from'), '2026-11-01');
+assert.equal(u.searchParams.get('date_to'), '');
+assert.equal(u.searchParams.get('city'), CITY);
+assert.equal(u.searchParams.get('school'), null);
+assert.equal(r.calls[0].init.headers.Authorization, ES);
+assert.equal(r.res.headers.get('x-served-by'), 'supabase');
+// Old param names
+r = await call('GET', '/api/panel/boss/charts/top-schools/?from=2026-10-01&to=2026-11-01', { auth: ES, flags: ON });
+u = new URL(r.calls[0].url);
+assert.equal(u.pathname, '/rpc/boss_top_schools');
+assert.equal(u.searchParams.get('date_from'), '2026-10-01');
+assert.equal(u.searchParams.get('date_to'), '2026-11-01');
+// Filters endpoint takes no params
+r = await call('GET', '/api/panel/boss/filters/', { auth: ES, flags: ON });
+assert.equal(new URL(r.calls[0].url).pathname, '/rpc/boss_filters');
+// Odd date / Django token / switch off -> Django
+for (const [path, opts] of [
+  ['/api/panel/boss/kpis/?date_from=2026-W48-1', { auth: ES, flags: ON }],
+  ['/api/panel/boss/kpis/', { auth: HS, flags: ON }],
+  ['/api/panel/boss/kpis/', { auth: ES, flags: {} }],
+  [`/api/panel/boss/kpis/?city=not-a-uuid`, { auth: ES, flags: ON }],
+]) {
+  r = await call('GET', path, opts);
+  assert.ok(r.calls.every((c) => !c.url.startsWith(SB)), `should not reach Supabase: ${path}`);
+  assert.ok(r.calls.some((c) => c.url.startsWith(DJ)), `should reach Django: ${path}`);
+}
+
+// Checkout: order id and verify body pass through.
+r = await call('POST', `/api/orders/${ORDER}/verify-payment/`, {
+  auth: ES, flags: ON, body: JSON.stringify({ razorpay_payment_id: 'pay_1', razorpay_signature: 'sig' }) });
+assert.equal(r.calls[0].url, `${SB}/rpc/order_verify_payment`);
+assert.deepEqual(JSON.parse(r.calls[0].init.body), { order_id: ORDER, data: { razorpay_payment_id: 'pay_1', razorpay_signature: 'sig' } });
+assert.equal(r.calls[0].init.headers.Authorization, ES);
+for (const [action, fn] of [['payment', 'order_payment'], ['reconcile-payment', 'order_reconcile_payment'], ['switch-to-cod', 'order_switch_to_cod']]) {
+  r = await call('POST', `/api/orders/${ORDER}/${action}/`, { auth: ES, flags: ON });
+  assert.equal(r.calls[0].url, `${SB}/rpc/${fn}`);
+  assert.deepEqual(JSON.parse(r.calls[0].init.body), { order_id: ORDER });
+}
+// Checkout with Django token, with query string, or switch off -> Django
+for (const [path, opts] of [
+  [`/api/orders/${ORDER}/payment/`, { auth: HS, flags: ON }],
+  [`/api/orders/${ORDER}/payment/?x=1`, { auth: ES, flags: ON }],
+  [`/api/orders/${ORDER}/payment/`, { auth: ES, flags: {} }],
+  [`/api/orders/not-a-uuid/payment/`, { auth: ES, flags: ON }],
+]) {
+  r = await call('POST', path, opts);
+  assert.ok(r.calls.every((c) => !c.url.startsWith(SB)), `should not reach Supabase: ${path}`);
+}
+// Supabase says "let Django answer" -> Django
+globalThis.fetch = async (url) => {
+  calls.push({ url: String(url) });
+  if (String(url).startsWith(SB)) return new Response(JSON.stringify({ status: 0, body: {} }), { status: 200 });
+  return new Response('{"from":"django"}', { status: 200 });
+};
+r = await call('POST', `/api/orders/${ORDER}/payment/`, { auth: ES, flags: ON });
+assert.ok(r.calls.some((c) => c.url.startsWith(SB)) && r.calls.some((c) => c.url.startsWith(DJ)));
+assert.equal(JSON.parse(r.text).from, 'django');
+
+console.log('worker route checks: all passed');
