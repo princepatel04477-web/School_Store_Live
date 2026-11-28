@@ -5,6 +5,7 @@ Django would have queued after commit into store_pay.outbox. This runs them with
 Python code, oldest first. It does nothing on a database without the store_pay schema.
 """
 
+import json
 import logging
 
 from django.db import connection, transaction
@@ -39,18 +40,22 @@ def run_outbox(batch: int = BATCH) -> dict:
     if not has_outbox():
         return {"done": 0, "failed": 0}
     done = failed = 0
+    last_id = 0  # each job is tried at most once per run; a failed one waits for the next run
     for _ in range(batch):
         with transaction.atomic():
             with connection.cursor() as cur:
                 cur.execute(
                     "select id, kind, order_id, data from store_pay.outbox "
-                    "where done_at is null and tries < %s order by id limit 1 for update skip locked",
-                    [MAX_TRIES],
+                    "where done_at is null and tries < %s and id > %s order by id limit 1 for update skip locked",
+                    [MAX_TRIES, last_id],
                 )
                 row = cur.fetchone()
                 if row is None:
                     break
                 job_id, kind, order_id, data = row
+                last_id = job_id
+                if isinstance(data, (str, bytes)):  # jsonb arrives as text through Django's connection
+                    data = json.loads(data)
                 try:
                     with transaction.atomic():
                         run_job(kind, str(order_id), data or {})
