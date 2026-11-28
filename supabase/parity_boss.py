@@ -134,6 +134,8 @@ RANGES = {
     "category filter": {"date_from": "-60", "category": "@category"},
     "all filters": {"date_from": "-400", "city": "@city", "school": "@school", "category": "@category"},
     "old param names": {"from": "-30", "to": "0"},
+    "single day: margin tie 0.05%": {"date_from": "-1", "date_to": "-1"},
+    "single day: average tie 0.125": {"date_from": "-3", "date_to": "-3"},
 }
 
 same = different = total = 0

@@ -76,7 +76,7 @@ BEGIN
   d_from := coalesce(nullif(p_from, '')::date, store_pay._today() - 30);
   d_to := coalesce(nullif(p_to, '')::date, store_pay._today());
   IF d_from > d_to THEN
-    bad := store_pay._ret(400, jsonb_build_object('date', jsonb_build_array('date_from cannot be after date_to.')));
+    bad := store_pay._ret(400, jsonb_build_object('date', 'date_from cannot be after date_to.'));
   END IF;
 END $$;
 
