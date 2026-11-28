@@ -250,6 +250,78 @@ async function webhookToSupabase(request, env, bodyBytes) {
   }
 }
 
+// ---- Phase 3b: checkout payment steps are answered by Supabase ----
+//
+// POST /api/orders/<id>/{payment,verify-payment,reconcile-payment,switch-to-cod}/ run as
+// store_api.order_* (supabase/store_checkout.sql) for callers holding a Supabase access token (ES256;
+// password sign-ins since phase 2). Opt-in: only when KV "sb_checkout" is "on". Supabase's answer is used
+// only when it is one of the answers Django itself gives; "let Django answer" (status 0), Django tokens,
+// odd requests and any error go to Django unchanged.
+const CHECKOUT_PATH = /^\/api\/orders\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(payment|verify-payment|reconcile-payment|switch-to-cod)\/$/i;
+const CHECKOUT_FN = {
+  payment: 'order_payment',
+  'verify-payment': 'order_verify_payment',
+  'reconcile-payment': 'order_reconcile_payment',
+  'switch-to-cod': 'order_switch_to_cod',
+};
+const CHECKOUT_STATUSES = new Set([200, 400, 403, 404, 409, 503]);
+
+function bearerAlg(request) {
+  const auth = request.headers.get('Authorization') || '';
+  const m = auth.match(/^Bearer ([A-Za-z0-9_-]+)\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+  if (!m) return null;
+  try {
+    const head = JSON.parse(atob(m[1].replace(/-/g, '+').replace(/_/g, '/')));
+    return head.alg || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function checkoutToSupabase(request, env, url, bodyBytes) {
+  if (request.method !== 'POST' || url.search || !env.STORE_EDGE_SECRET) return null;
+  const m = url.pathname.match(CHECKOUT_PATH);
+  if (!m || bearerAlg(request) !== 'ES256') return null;
+  const [origin, switchValue] = await Promise.all([
+    env.CONFIG.get('sb_origin', { cacheTtl: 60 }),
+    env.CONFIG.get('sb_checkout', { cacheTtl: 60 }),
+  ]);
+  if (!origin || switchValue !== 'on') return null;
+  const args = { order_id: m[1].toLowerCase() };
+  if (m[2] === 'verify-payment') {
+    try {
+      const text = bodyBytes && bodyBytes.byteLength ? new TextDecoder('utf-8', { fatal: true }).decode(bodyBytes) : '{}';
+      const data = JSON.parse(text);
+      if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+      args.data = data;
+    } catch (_) {
+      return null;
+    }
+  }
+  try {
+    const res = await fetch(new URL(`/rpc/${CHECKOUT_FN[m[2]]}`, origin).toString(), {
+      method: 'POST',
+      headers: {
+        'x-store-edge': env.STORE_EDGE_SECRET,
+        Authorization: request.headers.get('Authorization'),
+        'content-type': 'application/json',
+        accept: 'application/json',
+      },
+      body: JSON.stringify(args),
+      signal: AbortSignal.timeout(SUPABASE_TIMEOUT_MS * 3),  // may call Razorpay (5 s) once or twice
+    });
+    if (res.status !== 200) return null;
+    const answer = await res.json();
+    if (!answer || !CHECKOUT_STATUSES.has(answer.status)) return null;
+    return attachCors(new Response(JSON.stringify(answer.body), {
+      status: answer.status,
+      headers: { 'content-type': 'application/json', 'x-served-by': 'supabase', 'cache-control': 'no-store' },
+    }), request);
+  } catch (_) {
+    return null;
+  }
+}
+
 async function forwardToShowcase(env, request, bodyBytes) {
   if (!env.SHOWCASE) return null;
   const init = {
@@ -311,6 +383,10 @@ export default {
 
     if (url.pathname === RAZORPAY_WEBHOOK_PATH) {
       const sb = await webhookToSupabase(request, env, bodyBytes);
+      if (sb) return sb;
+    }
+    if (url.pathname.startsWith('/api/orders/')) {
+      const sb = await checkoutToSupabase(request, env, url, bodyBytes);
       if (sb) return sb;
     }
 
