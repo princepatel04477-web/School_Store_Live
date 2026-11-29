@@ -78,3 +78,19 @@ The 15-minute hold release stays in Celery (it asks Razorpay first).
 
 Apply after `store_orders.sql`, then check with `parity_status.py` on the test copy (49 scenarios plus
 13 that must go to Django). Switch off: set KV `sb_status` to anything but `on`.
+
+## Phase 4b: the admin panel reads
+
+`store_panel.sql` copies the panel's read endpoints onto the same tables: dashboard, commission, filters,
+schools, city daily sales, the teacher's summary, the orders table, payments to check, the roster (with
+the approval queue and one child's orders) and the teacher list. Django REST framework's cursor and page
+links are rebuilt in SQL (the same cursors, from the URL the Worker received). The Worker sends them only
+for Supabase tokens and only when KV `sb_panel` is `on`, with plain dates and lower-case UUIDs; anything
+else goes to Django.
+
+Django keeps the writes (adding and approving children, teacher sign-ins), the size-advice report, and the
+export, tailor-sheet and student-import jobs: Celery builds those files on the store server.
+
+Apply after `store_boss.sql`, then check with `parity_panel.py` (84 scenarios) and
+`parity_panel_lists.py` (46, walking every page forward and back). Switch off: KV `sb_panel` to anything
+but `on`.

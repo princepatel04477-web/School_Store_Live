@@ -655,7 +655,8 @@ class PanelSchoolsView(APIView):
                         "id": school.id,
                         "name": school.name,
                         "code": school.code,
-                        "city_name": school.city.name,
+                        # a school without a city used to crash the whole list
+                        "city_name": school.city.name if school.city_id else "",
                     }
                     for school in rows
                 ]
@@ -708,6 +709,11 @@ class CityDailySalesView(APIView):
     permission_classes = [RoleScopedPermission]
 
     def get(self, request):
+        # Imported before first use: the later local import made `City` unbound here, so a Boss
+        # opening the page without ?city= got a 500.
+        from analytics.models import DailySchoolTotal, DailySalesSummary
+        from schools.models import City
+
         user = request.user
         if not (user and user.is_authenticated and user.role in ("BOSS", "ADMIN")):
             raise PermissionDenied("Only Boss or Admin can access city daily sales.")
@@ -736,9 +742,6 @@ class CityDailySalesView(APIView):
 
         # Query via idx_dailyschooltotal_date_city on (date, city) for headline figures:
         # distinct orders count is exact on DailySchoolTotal
-        from analytics.models import DailySchoolTotal, DailySalesSummary
-        from schools.models import City
-
         city = City.objects.filter(id=city_id).first()
         if not city:
             raise NotFound("City not found.")

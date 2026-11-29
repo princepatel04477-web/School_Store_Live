@@ -459,6 +459,200 @@ const BOSS_PATHS = {
 };
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
+// ---- Phase 4b: admin panel reads on Supabase ----
+//
+// GET /api/panel/{dashboard,commission,filters,schools}/ run as store_api.panel_* (supabase/store_panel.sql)
+// for Supabase tokens when KV "sb_panel" is "on". Only known parameters, each at most once, with plain
+// YYYY-MM-DD dates and lower-case UUIDs (Django compares a school id as text); anything else goes to Django.
+const PANEL_ROUTES = {
+  '/api/panel/dashboard/': { fn: 'panel_dashboard', keys: ['school', 'date_from', 'from', 'date_to', 'to'],
+                             dates: { date_from: ['date_from', 'from'], date_to: ['date_to', 'to'] } },
+  '/api/panel/commission/': { fn: 'panel_commission', keys: ['school', 'date_from', 'date_to'],
+                              dates: { date_from: ['date_from'], date_to: ['date_to'] } },
+  '/api/panel/filters/': { fn: 'panel_filters', keys: ['school'] },
+  '/api/panel/schools/': { fn: 'panel_schools', keys: [] },
+  '/api/panel/teacher-summary/': { fn: 'panel_teacher_summary', keys: ['school'] },
+  '/api/panel/city-daily-sales/': { fn: 'panel_city_daily_sales', keys: ['city', 'date'], uuids: ['city'],
+                                    dates: { date: ['date'] } },
+};
+const LOWER_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const PANEL_ANSWERS = new Set([200, 400, 403, 404]);
+
+function panelArgs(route, p) {
+  const seen = new Set();
+  for (const key of p.keys()) {
+    if (!route.keys.includes(key) || seen.has(key)) return null;
+    seen.add(key);
+  }
+  const args = {};
+  for (const key of route.uuids || (route.keys.includes('school') ? ['school'] : [])) {
+    const v = p.get(key) || '';
+    if (v && !LOWER_UUID.test(v)) return null;
+    args[key] = v;
+  }
+  for (const [arg, names] of Object.entries(route.dates || {})) {
+    let value = '';
+    for (const name of names) {  // Django: params.get(a) or params.get(b)
+      value = p.get(name) || '';
+      if (value) break;
+    }
+    if (value && !ISO_DATE.test(value)) return null;
+    args[arg] = value;
+  }
+  return args;
+}
+
+async function panelToSupabase(request, env, url) {
+  if (request.method !== 'GET' || !env.STORE_EDGE_SECRET) return null;
+  const route = PANEL_ROUTES[url.pathname];
+  if (!route || bearerAlg(request) !== 'ES256') return null;
+  const args = panelArgs(route, url.searchParams);
+  if (!args) return null;
+  const [origin, switchValue] = await Promise.all([
+    env.CONFIG.get('sb_origin', { cacheTtl: 60 }),
+    env.CONFIG.get('sb_panel', { cacheTtl: 60 }),
+  ]);
+  if (!origin || switchValue !== 'on') return null;
+  try {
+    const rpc = new URL(`/rpc/${route.fn}`, origin);
+    for (const [k, v] of Object.entries(args)) rpc.searchParams.set(k, v);
+    const res = await fetch(rpc.toString(), {
+      headers: { 'x-store-edge': env.STORE_EDGE_SECRET, Authorization: request.headers.get('Authorization'),
+                 accept: 'application/json' },
+      signal: AbortSignal.timeout(SUPABASE_TIMEOUT_MS),
+    });
+    if (res.status !== 200) return null;
+    const answer = await res.json();
+    if (!answer || !PANEL_ANSWERS.has(answer.status)) return null;
+    return attachCors(new Response(JSON.stringify(answer.body), {
+      status: answer.status,
+      headers: { 'content-type': 'application/json', 'x-served-by': 'supabase', 'cache-control': 'no-store' },
+    }), request);
+  } catch (_) {
+    return null;
+  }
+}
+
+// Panel lists (POST to store_api with a JSON body): the filters as Django reads them (first non-empty of
+// each name group), the URL the paging links are built from, and the cursor / page. Same rules as above.
+const ORDER_FILTERS = { class: ['class_name', 'class'], section: ['section'], category: ['category', 'category_id'],
+                        date_from: ['date_from', 'from', 'start'], date_to: ['date_to', 'to', 'end'],
+                        placed_by_role: ['placed_by_role', 'placed_by'], status: ['status'],
+                        student: ['student', 'student_id'] };
+const STUDENT_FILTERS = { class: ['class_name', 'class'], section: ['section'], approval_status: ['approval_status'],
+                          pending: ['pending'] };
+const ROSTER_KEYS = ['search', 'q', 'class_name', 'class', 'section', 'approval_status', 'pending'];
+const STUDENT_ORDERS_PATH = /^\/api\/panel\/students\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/orders\/$/;
+
+function firstOf(p, names) {
+  for (const name of names) {
+    const v = p.get(name);
+    if (v) return v;
+  }
+  return '';
+}
+
+function groupFilters(p, groups) {
+  const out = {};
+  for (const [key, names] of Object.entries(groups)) {
+    const v = firstOf(p, names);
+    if (v) out[key] = v;
+  }
+  return out;
+}
+
+function panelListCall(url) {
+  const p = url.searchParams;
+  const seen = new Set();
+  for (const key of p.keys()) {
+    if (seen.has(key)) return null;
+    seen.add(key);
+  }
+  const school = p.get('school') || '';
+  if (school && !LOWER_UUID.test(school)) return null;
+  const cursor = p.get('cursor');
+  if (cursor !== null && !/^[A-Za-z0-9+/]+={0,2}$/.test(cursor)) return null;
+  const pageSize = p.get('page_size');
+  if (pageSize !== null && !/^[0-9]{1,9}$/.test(pageSize)) return null;
+  const only = (keys) => [...p.keys()].every((k) => keys.includes(k));
+  const base = url.toString();
+  const m = url.pathname.match(STUDENT_ORDERS_PATH);
+  if (url.pathname === '/api/panel/orders/') {
+    if (!only(['school', 'cursor', 'page_size', ...Object.values(ORDER_FILTERS).flat()])) return null;
+    const filters = groupFilters(p, ORDER_FILTERS);
+    for (const k of ['category', 'student']) if (filters[k] && !LOWER_UUID.test(filters[k])) return null;
+    for (const k of ['date_from', 'date_to']) if (filters[k] && !ISO_DATE.test(filters[k])) return null;
+    return { fn: 'panel_orders', body: { school, filters, base, cursor: cursor || '', page_size: pageSize || '' } };
+  }
+  if (url.pathname === '/api/panel/payments/needs-reconciliation/') {
+    if (!only(['school'])) return null;
+    return { fn: 'panel_payments_to_check', body: { school } };
+  }
+  const roster = () => {
+    const filters = groupFilters(p, STUDENT_FILTERS);
+    const search = (p.get('search') || p.get('q') || '').trim();
+    if (search) filters.search = search;
+    return filters;
+  };
+  if (url.pathname === '/api/panel/students/') {
+    if (!only(['school', 'cursor', 'page_size', ...ROSTER_KEYS])) return null;
+    return { fn: 'panel_students', body: { school, filters: roster(), base, cursor: cursor || '', page_size: pageSize || '' } };
+  }
+  if (url.pathname === '/api/panel/students/pending/') {
+    if (!only(['school'])) return null;
+    return { fn: 'panel_students_pending', body: { school } };
+  }
+  if (m) {
+    if (!only(['school', 'cursor', 'page_size', 'year', 'date_from', 'date_to', 'category', ...ROSTER_KEYS])) return null;
+    const year = p.get('year') || '';
+    const from = p.get('date_from') || '';
+    const to = p.get('date_to') || '';
+    const category = p.get('category') || '';
+    if (year && !/^[0-9]{1,4}$/.test(year)) return null;
+    if ((from && !ISO_DATE.test(from)) || (to && !ISO_DATE.test(to))) return null;
+    if (category && !LOWER_UUID.test(category)) return null;
+    return { fn: 'panel_student_orders', body: { student: m[1], school, filters: roster(), year, date_from: from,
+                                                 date_to: to, category, base, cursor: cursor || '', page_size: pageSize || '' } };
+  }
+  if (url.pathname === '/api/panel/teachers/') {
+    if (!only(['school', 'page', 'page_size'])) return null;
+    const page = p.get('page') || '';
+    if (page && !/^[1-9][0-9]{0,5}$/.test(page)) return null;
+    return { fn: 'panel_teachers', body: { school, base, page, page_size: pageSize || '' } };
+  }
+  return null;
+}
+
+async function panelListToSupabase(request, env, url) {
+  if (request.method !== 'GET' || !env.STORE_EDGE_SECRET) return null;
+  if (bearerAlg(request) !== 'ES256') return null;
+  const call = panelListCall(url);
+  if (!call) return null;
+  const [origin, switchValue] = await Promise.all([
+    env.CONFIG.get('sb_origin', { cacheTtl: 60 }),
+    env.CONFIG.get('sb_panel', { cacheTtl: 60 }),
+  ]);
+  if (!origin || switchValue !== 'on') return null;
+  try {
+    const res = await fetch(new URL(`/rpc/${call.fn}`, origin).toString(), {
+      method: 'POST',
+      headers: { 'x-store-edge': env.STORE_EDGE_SECRET, Authorization: request.headers.get('Authorization'),
+                 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify(call.body),
+      signal: AbortSignal.timeout(SUPABASE_TIMEOUT_MS * 2),
+    });
+    if (res.status !== 200) return null;
+    const answer = await res.json();
+    if (!answer || !PANEL_ANSWERS.has(answer.status)) return null;
+    return attachCors(new Response(JSON.stringify(answer.body), {
+      status: answer.status,
+      headers: { 'content-type': 'application/json', 'x-served-by': 'supabase', 'cache-control': 'no-store' },
+    }), request);
+  } catch (_) {
+    return null;
+  }
+}
+
 async function bossToSupabase(request, env, url) {
   if (request.method !== 'GET' || !env.STORE_EDGE_SECRET) return null;
   const fn = BOSS_PATHS[url.pathname];
@@ -561,6 +755,14 @@ export default {
     }
     if (url.pathname.startsWith('/api/panel/boss/')) {
       const sb = await bossToSupabase(request, env, url);
+      if (sb) return sb;
+    }
+    if (PANEL_ROUTES[url.pathname]) {
+      const sb = await panelToSupabase(request, env, url);
+      if (sb) return sb;
+    }
+    if (url.pathname.startsWith('/api/panel/') && !PANEL_ROUTES[url.pathname]) {
+      const sb = await panelListToSupabase(request, env, url);
       if (sb) return sb;
     }
 

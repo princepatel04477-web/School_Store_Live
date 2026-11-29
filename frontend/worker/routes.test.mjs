@@ -153,6 +153,86 @@ for (const [method, path, opts] of [
   assert.ok(r.calls.some((c) => c.url.startsWith(DJ)), `should reach Django: ${method} ${path}`);
 }
 
+// Panel reads: dashboard (from/to fallbacks), commission, filters, schools when sb_panel is on.
+const P_ON = { ...ON, sb_panel: 'on' };
+r = await call('GET', `/api/panel/dashboard/?school=${CITY}&from=2026-10-01&date_to=2026-11-01`, { auth: ES, flags: P_ON });
+u = new URL(r.calls[0].url);
+assert.equal(u.pathname, '/rpc/panel_dashboard');
+assert.equal(u.searchParams.get('school'), CITY);
+assert.equal(u.searchParams.get('date_from'), '2026-10-01');
+assert.equal(u.searchParams.get('date_to'), '2026-11-01');
+assert.equal(r.res.headers.get('x-served-by'), 'supabase');
+r = await call('GET', '/api/panel/schools/', { auth: ES, flags: P_ON });
+assert.equal(new URL(r.calls[0].url).pathname, '/rpc/panel_schools');
+r = await call('GET', '/api/panel/filters/', { auth: ES, flags: P_ON });
+u = new URL(r.calls[0].url);
+assert.equal(u.pathname, '/rpc/panel_filters');
+assert.equal(u.searchParams.get('school'), '');
+r = await call('GET', '/api/panel/commission/?date_from=2026-11-01&date_to=2026-11-02', { auth: ES, flags: P_ON });
+assert.equal(new URL(r.calls[0].url).pathname, '/rpc/panel_commission');
+for (const path of [
+  '/api/panel/dashboard/?school=ABCDEF01-2222-4333-8444-555555555555',
+  '/api/panel/dashboard/?date_from=2026-11-01&date_from=2026-11-02',
+  '/api/panel/dashboard/?date_from=01-11-2026',
+  '/api/panel/dashboard/?page=2',
+  '/api/panel/commission/?from=2026-11-01',
+  '/api/panel/schools/?x=1',
+]) {
+  r = await call('GET', path, { auth: ES, flags: P_ON });
+  assert.ok(r.calls.every((c) => !c.url.startsWith(SB)), `should not reach Supabase: ${path}`);
+}
+for (const [path, opts] of [['/api/panel/dashboard/', { auth: HS, flags: P_ON }], ['/api/panel/dashboard/', { auth: ES, flags: ON }]]) {
+  r = await call('GET', path, opts);
+  assert.ok(r.calls.every((c) => !c.url.startsWith(SB)) && r.calls.some((c) => c.url.startsWith(DJ)));
+}
+
+r = await call('GET', `/api/panel/city-daily-sales/?city=${CITY}&date=2026-11-02`, { auth: ES, flags: P_ON });
+u = new URL(r.calls[0].url);
+assert.equal(u.pathname, '/rpc/panel_city_daily_sales');
+assert.equal(u.searchParams.get('city'), CITY);
+assert.equal(u.searchParams.get('date'), '2026-11-02');
+r = await call('GET', '/api/panel/teacher-summary/', { auth: ES, flags: P_ON });
+assert.equal(new URL(r.calls[0].url).pathname, '/rpc/panel_teacher_summary');
+r = await call('GET', '/api/panel/city-daily-sales/?date=2/11/2026', { auth: ES, flags: P_ON });
+assert.ok(r.calls.every((c) => !c.url.startsWith(SB)));
+r = await call('GET', '/api/panel/size-accuracy/', { auth: ES, flags: P_ON });
+assert.ok(r.calls.every((c) => !c.url.startsWith(SB)));
+
+// Panel lists: POST with filters, the link base and the cursor.
+r = await call('GET', `/api/panel/orders/?class=5&from=2026-11-01&placed_by=TEACHER&page_size=2&cursor=bz0x`, { auth: ES, flags: P_ON });
+assert.equal(r.calls[0].url, `${SB}/rpc/panel_orders`);
+{
+  const b = JSON.parse(r.calls[0].init.body);
+  assert.deepEqual(b.filters, { class: '5', date_from: '2026-11-01', placed_by_role: 'TEACHER' });
+  assert.equal(b.cursor, 'bz0x');
+  assert.equal(b.page_size, '2');
+  assert.ok(b.base.endsWith('/api/panel/orders/?class=5&from=2026-11-01&placed_by=TEACHER&page_size=2&cursor=bz0x'));
+}
+r = await call('GET', `/api/panel/students/?q=%20asha%20&class_name=5&school=${CITY}`, { auth: ES, flags: P_ON });
+assert.equal(r.calls[0].url, `${SB}/rpc/panel_students`);
+assert.deepEqual(JSON.parse(r.calls[0].init.body).filters, { class: '5', search: 'asha' });
+r = await call('GET', `/api/panel/students/${ORDER}/orders/?year=2026&search=a`, { auth: ES, flags: P_ON });
+assert.equal(r.calls[0].url, `${SB}/rpc/panel_student_orders`);
+assert.equal(JSON.parse(r.calls[0].init.body).student, ORDER);
+r = await call('GET', '/api/panel/teachers/?page=2', { auth: ES, flags: P_ON });
+assert.equal(r.calls[0].url, `${SB}/rpc/panel_teachers`);
+for (const path of ['/api/panel/students/pending/', '/api/panel/payments/needs-reconciliation/']) {
+  r = await call('GET', path, { auth: ES, flags: P_ON });
+  assert.ok(r.calls[0].url.startsWith(`${SB}/rpc/panel_`), path);
+}
+for (const path of [
+  '/api/panel/orders/?student=not-a-uuid', '/api/panel/orders/?date_from=2026-1-1', '/api/panel/orders/?page=2',
+  '/api/panel/orders/?cursor=%%%', '/api/panel/orders/?page_size=-1', '/api/panel/orders/?status=A&status=B',
+  '/api/panel/students/?ordering=name', '/api/panel/teachers/?page=last', '/api/panel/teachers/?page=0',
+  `/api/panel/students/${ORDER}/orders/?year=20x6`, '/api/panel/payments/needs-reconciliation/?x=1',
+  `/api/panel/students/${ORDER}/`, '/api/panel/exports/',
+]) {
+  r = await call('GET', path, { auth: ES, flags: P_ON });
+  assert.ok(r.calls.every((c) => !c.url.startsWith(SB)), `should not reach Supabase: ${path}`);
+}
+r = await call('POST', '/api/panel/students/', { auth: ES, flags: P_ON, body: '{}' });
+assert.ok(r.calls.every((c) => !c.url.startsWith(SB)));
+
 // Supabase says "let Django answer" -> Django
 globalThis.fetch = async (url) => {
   calls.push({ url: String(url) });
