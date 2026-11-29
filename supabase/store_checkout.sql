@@ -8,7 +8,7 @@
 -- with payment_view (orders/payment_view.py), check_provider, and OrderDetailSerializer.
 --
 -- Each returns {"status": <http status>, "body": <the same JSON Django returns>}. Status 0 means
--- "let Django answer" (an ended sign-in, an order with uploaded photos, ...): the Worker then sends
+-- "let Django answer" (an ended sign-in, an order with photos it cannot sign links for, ...): the Worker sends
 -- the request to Django unchanged.
 --
 -- The caller comes from the Supabase access token PostgREST has verified (request.jwt.claims).
@@ -248,6 +248,73 @@ END $$;
 
 -- ---- OrderDetailSerializer ----
 
+-- Python truthiness of a JSON value: null, false, 0, "", [] and {} are false.
+CREATE OR REPLACE FUNCTION store_pay._py_true(v jsonb) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE
+    WHEN v IS NULL THEN false
+    WHEN jsonb_typeof(v) = 'null' THEN false
+    WHEN jsonb_typeof(v) = 'boolean' THEN v::text::boolean
+    WHEN jsonb_typeof(v) = 'number' THEN v::text::numeric <> 0
+    WHEN jsonb_typeof(v) = 'string' THEN v #>> '{}' <> ''
+    WHEN jsonb_typeof(v) = 'array' THEN jsonb_array_length(v) > 0
+    ELSE v <> '{}'::jsonb END
+$$;
+
+-- ---- photo download links (orders/storage.py generate_presigned_download, local storage) ----
+
+-- urllib.parse.quote_plus as urlencode uses it: letters, digits and _.-~ kept, space as +, the rest %XX (UTF-8).
+CREATE OR REPLACE FUNCTION store_pay._quote_plus(t text) RETURNS text LANGUAGE plpgsql IMMUTABLE AS $$
+DECLARE
+  b bytea := convert_to(coalesce(t, ''), 'UTF8');
+  res text := '';
+  c int;
+BEGIN
+  FOR i IN 0 .. length(b) - 1 LOOP
+    c := get_byte(b, i);
+    IF c BETWEEN 48 AND 57 OR c BETWEEN 65 AND 90 OR c BETWEEN 97 AND 122 OR c IN (45, 46, 95, 126) THEN
+      res := res || chr(c);
+    ELSIF c = 32 THEN
+      res := res || '+';
+    ELSE
+      res := res || '%' || upper(lpad(to_hex(c), 2, '0'));
+    END IF;
+  END LOOP;
+  RETURN res;
+END $$;
+
+-- Django copies its photo link key (never SECRET_KEY) and the download path (sync_store_api).
+CREATE OR REPLACE FUNCTION store_pay._links_ready() RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT store_pay._cfg('photo_link_key') <> '' AND store_pay._cfg('photo_link_path') <> ''
+$$;
+
+-- The same signed link Django makes: valid 15 minutes, HMAC-SHA256 of "get:<key>:<expires>".
+CREATE OR REPLACE FUNCTION store_pay._photo_link(p_key text) RETURNS text LANGUAGE sql STABLE AS $$
+  SELECT CASE WHEN coalesce(p_key, '') = '' THEN '' ELSE
+    store_pay._cfg('photo_link_path') || '?key=' || store_pay._quote_plus(p_key) || '&expires=' || x.exp
+    || '&signature=' || encode(extensions.hmac(convert_to('get:' || p_key || ':' || x.exp, 'UTF8'),
+                                               convert_to(store_pay._cfg('photo_link_key'), 'UTF8'), 'sha256'), 'hex')
+  END
+  FROM (SELECT (floor(extract(epoch FROM clock_timestamp()))::bigint + 900)::text AS exp) x
+$$;
+
+-- A top-level value that is an uploaded photo key.
+CREATE OR REPLACE FUNCTION store_pay._has_upload_value(data jsonb) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
+  SELECT jsonb_typeof(data) = 'object' AND EXISTS (
+    SELECT 1 FROM jsonb_each(data) e WHERE jsonb_typeof(e.value) = 'string' AND e.value #>> '{}' LIKE 'customisations/%')
+$$;
+
+-- True when this customisation has a photo whose links only Django can make: no link key here, or a
+-- _thumb / _print value that is not text (Django would sign str() of it).
+CREATE OR REPLACE FUNCTION store_pay._upload_needs_django(data jsonb) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT store_pay._has_upload_value(data) AND (NOT store_pay._links_ready() OR EXISTS (
+    SELECT 1 FROM jsonb_each(data) e, unnest(ARRAY['_thumb', '_print']) sfx
+    WHERE jsonb_typeof(e.value) = 'string' AND e.value #>> '{}' LIKE 'customisations/%'
+      AND store_pay._py_true(data -> (e.key || sfx)) AND jsonb_typeof(data -> (e.key || sfx)) <> 'string'))
+$$;
+
+-- ---- OrderDetailSerializer ----
+
+-- get_customisation_display: photos get signed links, everything else its type and value.
 CREATE OR REPLACE FUNCTION store_pay._customisation_display(data jsonb, schema jsonb) RETURNS jsonb
 LANGUAGE sql STABLE AS $$
   WITH fields AS (
@@ -258,20 +325,27 @@ LANGUAGE sql STABLE AS $$
                                    ELSE '[]'::jsonb END) WITH ORDINALITY t(f, n)
     WHERE jsonb_typeof(f) = 'object' AND f ? 'key'
   )
-  SELECT coalesce(jsonb_object_agg(e.key, jsonb_build_object(
-           'type', coalesce((SELECT type FROM fields WHERE fields.key = e.key ORDER BY n DESC LIMIT 1),  -- last wins
-                            CASE WHEN e.key ~ '(photo|image|cover)' THEN 'image' ELSE 'text' END),
-           'value', e.value)), '{}'::jsonb)
+  SELECT coalesce(jsonb_object_agg(e.key, CASE
+           WHEN x.type IN ('image', 'image_url') AND jsonb_typeof(e.value) = 'string'
+                AND e.value #>> '{}' LIKE 'customisations/%' THEN jsonb_build_object(
+             'type', 'image', 'file_key', e.value,
+             'url', store_pay._photo_link(CASE WHEN store_pay._py_true(data -> (e.key || '_thumb'))
+                                               THEN data ->> (e.key || '_thumb') ELSE e.value #>> '{}' END),
+             'full_url', store_pay._photo_link(CASE WHEN store_pay._py_true(data -> (e.key || '_print'))
+                                                    THEN data ->> (e.key || '_print') ELSE e.value #>> '{}' END),
+             'original_url', store_pay._photo_link(e.value #>> '{}'),
+             'status', CASE WHEN data ? (e.key || '_status') THEN data -> (e.key || '_status') ELSE '"PENDING"' END)
+           ELSE jsonb_build_object('type', x.type, 'value', e.value) END), '{}'::jsonb)
   FROM jsonb_each(CASE WHEN jsonb_typeof(data) = 'object' THEN data ELSE '{}'::jsonb END) e
+  CROSS JOIN LATERAL (SELECT coalesce((SELECT type FROM fields WHERE fields.key = e.key ORDER BY n DESC LIMIT 1),  -- last wins
+                                      CASE WHEN e.key ~ '(photo|image|cover)' THEN 'image' ELSE 'text' END) AS type) x
   WHERE e.key !~ '(_print|_thumb|_status|_error|_width|_height)$'
 $$;
 
--- True when an item carries a private uploaded photo: those need Django's signed download links.
+-- True when an item's photo needs links only Django can make (see _upload_needs_django): hand to Django.
 CREATE OR REPLACE FUNCTION store_pay._has_private_upload(p_order uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
-  SELECT EXISTS (
-    SELECT 1 FROM public.orders_orderitem i, jsonb_each(CASE WHEN jsonb_typeof(i.customisation_data) = 'object'
-                                                             THEN i.customisation_data ELSE '{}'::jsonb END) e
-    WHERE i.order_id = p_order AND jsonb_typeof(e.value) = 'string' AND e.value #>> '{}' LIKE 'customisations/%')
+  SELECT EXISTS (SELECT 1 FROM public.orders_orderitem i
+                 WHERE i.order_id = p_order AND store_pay._upload_needs_django(i.customisation_data))
 $$;
 
 CREATE OR REPLACE FUNCTION store_pay.order_detail(p_order uuid) RETURNS jsonb LANGUAGE sql STABLE AS $$

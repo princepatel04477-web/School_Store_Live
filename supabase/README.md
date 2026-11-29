@@ -53,15 +53,17 @@ OrderCreateSerializer, calculate_order_pricing_and_validate) onto the same table
 to `store_api.order_quote` / `store_api.order_create` only for Supabase tokens and only when KV `sb_orders`
 is `on`. Orders with a child measurement (`fit`) are answered too: the size suggestion (catalog/sizing.py)
 is worked out in SQL and the measurement is saved on the child's record. Customisation with text and
-choices (the house colour, names, classes) is checked as `_validate_customisation` checks it. Django still
-answers customisation with an uploaded photo (signed links, image processing), customisation it would
-read in an unusual way, a measurement DRF would read in an unusual way, every request DRF would reject while reading
+choices (the house colour, names, classes) is checked as `_validate_customisation` checks it. Orders with an
+uploaded photo are answered too: Supabase signs the same 15-minute download links Django signs, with
+PHOTO_LINK_KEY (a key of its own, never SECRET_KEY, copied by `sync_store_api`), and queues the image
+processing in `store_pay.outbox`. Until that key is copied, photo orders go to Django. Django still
+answers customisation it would read in an unusual way, a measurement DRF would read in an unusual way, every request DRF would reject while reading
 fields, and children with a typed class but no class record (status 0). `sync_store_api` copies
 FIT_USE_SHOULDER and FIT_SHOULDER_MIN_CONFIDENCE; until it has, a sure camera shoulder reading goes to Django.
 The order text message, the summary refresh and the 15-minute hold release go through `store_pay.outbox`.
 
-Apply after `store_checkout.sql`, then check with `parity_orders.py` on the test copy (122 scenarios plus
-39 that must go to Django). Switch off: set KV `sb_orders` to anything but `on`.
+Apply after `store_checkout.sql`, then check with `parity_orders.py` on the test copy (130 scenarios plus
+40 that must go to Django). Switch off: set KV `sb_orders` to anything but `on`.
 
 ## Phase 3d: staff order status changes
 

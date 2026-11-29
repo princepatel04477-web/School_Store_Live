@@ -10,7 +10,8 @@
 -- "let Django answer". Django keeps everything that is not the plain path:
 --   * any request DRF would reject while reading fields (missing / wrong type / unknown choice /
 --     no such student or variant / odd idempotency key): Django writes those error texts;
---   * customisation with an uploaded photo (Django signs its links and processes the image), and
+--   * customisation with an uploaded photo before Django has copied its photo link key (Supabase signs
+--     the same links with it, and queues the image processing in the outbox), and
 --     customisation Django would read in an unusual way (several bad keys at once, a JSON-schema
 --     style schema, odd max_length or options);
 --   * a measurement (`fit`) whose values DRF would read in an unusual way (not a plain number,
@@ -32,17 +33,7 @@ SET LOCAL ROLE :"app_role";
 
 -- ---- small Python look-alikes ----
 
--- Python truthiness of a JSON value: null, false, 0, "", [] and {} are false.
-CREATE OR REPLACE FUNCTION store_pay._py_true(v jsonb) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
-  SELECT CASE
-    WHEN v IS NULL THEN false
-    WHEN jsonb_typeof(v) = 'null' THEN false
-    WHEN jsonb_typeof(v) = 'boolean' THEN v::text::boolean
-    WHEN jsonb_typeof(v) = 'number' THEN v::text::numeric <> 0
-    WHEN jsonb_typeof(v) = 'string' THEN v #>> '{}' <> ''
-    WHEN jsonb_typeof(v) = 'array' THEN jsonb_array_length(v) > 0
-    ELSE v <> '{}'::jsonb END
-$$;
+-- store_pay._py_true (Python truthiness of a JSON value) is in store_checkout.sql.
 
 -- str.strip(): whitespace off both ends.
 CREATE OR REPLACE FUNCTION store_pay._strip(t text) RETURNS text LANGUAGE sql IMMUTABLE AS $$
@@ -303,7 +294,7 @@ BEGIN
     END IF;
     IF NOT store_pay._int_ok(it -> 'quantity', 1, 100) THEN RETURN false; END IF;
     IF it ? 'customisation_data' AND (jsonb_typeof(it -> 'customisation_data') <> 'object'
-                                      OR store_pay._has_upload_value(it -> 'customisation_data')) THEN
+                                      OR store_pay._upload_needs_django(it -> 'customisation_data')) THEN
       RETURN false;
     END IF;
     IF NOT store_pay._fit_shape_ok(it -> 'fit') THEN RETURN false; END IF;
@@ -381,12 +372,6 @@ LANGUAGE sql IMMUTABLE AS $$
 $$;
 
 -- ---- OrderCreateSerializer._validate_customisation (no uploaded photos: those stay on Django) ----
-
--- A top-level value that is an uploaded photo key: Django signs its links and processes the image.
-CREATE OR REPLACE FUNCTION store_pay._has_upload_value(data jsonb) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
-  SELECT jsonb_typeof(data) = 'object' AND EXISTS (
-    SELECT 1 FROM jsonb_each(data) e WHERE jsonb_typeof(e.value) = 'string' AND e.value #>> '{}' LIKE 'customisations/%')
-$$;
 
 -- Python's repr() of a list of options, when it is simple enough to write here (else NULL).
 CREATE OR REPLACE FUNCTION store_pay._py_list_repr(v jsonb) RETURNS text LANGUAGE sql IMMUTABLE AS $$
@@ -615,6 +600,7 @@ BEGIN
       IF existing.placed_by_id <> u.id THEN
         RETURN store_pay._ret(403, '{"detail": "That idempotency key belongs to another account."}');
       END IF;
+      IF store_pay._has_private_upload(existing.id) THEN RETURN store_pay._to_django(); END IF;
       RETURN store_pay._ret(201, store_pay.order_detail(existing.id));
     END IF;
   END IF;
@@ -724,6 +710,7 @@ BEGIN
       IF existing.placed_by_id <> u.id THEN
         RETURN store_pay._ret(403, '{"detail": "That idempotency key belongs to another account."}');
       END IF;
+      IF store_pay._has_private_upload(existing.id) THEN RETURN store_pay._to_django(); END IF;
       RETURN store_pay._ret(201, store_pay.order_detail(existing.id));
     END IF;
 
@@ -739,6 +726,8 @@ BEGIN
       END IF;
     END LOOP;
 
+    -- process_customisation_image for every uploaded photo on a new line (Celery runs it from the outbox)
+    WITH ins AS (
     INSERT INTO public.orders_orderitem (
       id, order_id, variant_id, category_id, quantity, unit_price_snapshot, unit_cost_snapshot, customisation_data,
       fit_height_cm, fit_weight_kg, fit_shoulder_cm, fit_shoulder_confidence, fit_source, fit_model_version,
@@ -758,7 +747,12 @@ BEGIN
     CROSS JOIN LATERAL (SELECT lfits -> (e.n::int - 1) AS x) lf
     JOIN public.catalog_productvariant v ON v.id = (e.value ->> 'variant')::uuid
     JOIN public.catalog_product p ON p.id = v.product_id
-    ORDER BY e.n;
+    ORDER BY e.n
+    RETURNING id, customisation_data)
+    INSERT INTO store_pay.outbox (kind, order_id, data)
+    SELECT 'process_customisation_image', new_id, jsonb_build_object('item', ins.id::text, 'key', c.key)
+    FROM ins, jsonb_each(ins.customisation_data) c
+    WHERE jsonb_typeof(c.value) = 'string' AND c.value #>> '{}' LIKE 'customisations/%';
 
     INSERT INTO public.inventory_stockmovement (
       id, variant_id, city_id, school_id, quantity_change, reason, reference_order_id, created_by_id, created_at)
