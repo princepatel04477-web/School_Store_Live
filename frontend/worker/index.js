@@ -742,6 +742,90 @@ async function readsToSupabase(request, env, url) {
   }
 }
 
+// ---- Phase 5b: admin catalogue reads on Supabase ----
+//
+// GET /api/{categories,products,variants,city-prices}/[<id>/] run as store_api.<kind>_list / <kind>_get
+// (supabase/store_admin.sql) for Supabase tokens when KV "sb_admin" is "on". Same parameter rules as the panel.
+const ADMIN_KINDS = {
+  categories: { fn: 'category', paging: 'page', filters: [] },
+  products: { fn: 'product', paging: 'cursor', filters: ['category', 'school', 'gender', 'active', 'search', 'class', 'grade'],
+              uuids: ['category', 'school'] },
+  variants: { fn: 'variant', paging: 'cursor', filters: ['product', 'school'], uuids: ['product', 'school'] },
+  'city-prices': { fn: 'city_price', paging: 'page', filters: ['city', 'product', 'school'], uuids: ['city', 'product', 'school'] },
+};
+const ADMIN_PATH = /^\/api\/(categories|products|variants|city-prices)\/(?:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/)?$/;
+
+function adminCall(url) {
+  const m = url.pathname.match(ADMIN_PATH);
+  if (!m) return null;
+  const kind = ADMIN_KINDS[m[1]];
+  if (m[2]) return url.search ? null : { fn: `${kind.fn}_get`, get: { id: m[2] } };
+  const p = url.searchParams;
+  const seen = new Set();
+  for (const key of p.keys()) {
+    if (seen.has(key)) return null;
+    seen.add(key);
+  }
+  const pagingKeys = kind.paging === 'cursor' ? ['cursor', 'page_size'] : ['page', 'page_size'];
+  if (![...p.keys()].every((k) => kind.filters.includes(k) || pagingKeys.includes(k))) return null;
+  const pageSize = p.get('page_size');
+  if (pageSize !== null && !/^[0-9]{1,9}$/.test(pageSize)) return null;
+  const filters = {};
+  for (const k of kind.filters) {
+    if (k === 'active') { if (p.has('active')) filters.active = p.get('active'); continue; }
+    if (k === 'class' || k === 'grade') continue;
+    if (p.get(k)) filters[k] = p.get(k);
+  }
+  const klass = p.get('class') || p.get('grade') || '';
+  if (klass && kind.filters.includes('class')) filters.class = klass;
+  for (const k of kind.uuids || []) if (filters[k] && !LOWER_UUID.test(filters[k])) return null;
+  const body = { base: url.toString(), page_size: pageSize || '' };
+  if (kind.filters.length) body.filters = filters;
+  if (kind.paging === 'cursor') {
+    const cursor = p.get('cursor');
+    if (cursor !== null && !/^[A-Za-z0-9+/]+={0,2}$/.test(cursor)) return null;
+    body.cursor = cursor || '';
+  } else {
+    const page = p.get('page') || '';
+    if (page && !/^[1-9][0-9]{0,5}$/.test(page)) return null;
+    body.page = page;
+  }
+  return { fn: `${kind.fn}_list`, body };
+}
+
+async function adminToSupabase(request, env, url) {
+  if (request.method !== 'GET' || !env.STORE_EDGE_SECRET) return null;
+  if (bearerAlg(request) !== 'ES256') return null;
+  const call = adminCall(url);
+  if (!call) return null;
+  const [origin, switchValue] = await Promise.all([
+    env.CONFIG.get('sb_origin', { cacheTtl: 60 }),
+    env.CONFIG.get('sb_admin', { cacheTtl: 60 }),
+  ]);
+  if (!origin || switchValue !== 'on') return null;
+  try {
+    const rpc = new URL(`/rpc/${call.fn}`, origin);
+    const headers = { 'x-store-edge': env.STORE_EDGE_SECRET, Authorization: request.headers.get('Authorization'),
+                      accept: 'application/json' };
+    let init = { headers };
+    if (call.get) {
+      for (const [k, v] of Object.entries(call.get)) rpc.searchParams.set(k, v);
+    } else {
+      init = { method: 'POST', body: JSON.stringify(call.body), headers: { ...headers, 'content-type': 'application/json' } };
+    }
+    const res = await fetch(rpc.toString(), { ...init, signal: AbortSignal.timeout(SUPABASE_TIMEOUT_MS * 2) });
+    if (res.status !== 200) return null;
+    const answer = await res.json();
+    if (!answer || ![200, 403, 404].includes(answer.status)) return null;
+    return attachCors(new Response(JSON.stringify(answer.body), {
+      status: answer.status,
+      headers: { 'content-type': 'application/json', 'x-served-by': 'supabase', 'cache-control': 'no-store' },
+    }), request);
+  } catch (_) {
+    return null;
+  }
+}
+
 async function bossToSupabase(request, env, url) {
   if (request.method !== 'GET' || !env.STORE_EDGE_SECRET) return null;
   const fn = BOSS_PATHS[url.pathname];
@@ -844,6 +928,10 @@ export default {
     }
     if (url.pathname.startsWith('/api/panel/boss/')) {
       const sb = await bossToSupabase(request, env, url);
+      if (sb) return sb;
+    }
+    if (request.method === 'GET' && ADMIN_PATH.test(url.pathname)) {
+      const sb = await adminToSupabase(request, env, url);
       if (sb) return sb;
     }
     if (request.method === 'GET' && (url.pathname.startsWith('/api/orders/') || url.pathname === '/api/students/'

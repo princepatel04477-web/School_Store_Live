@@ -101,3 +101,11 @@ but `on`.
 list (cursor pages), the children list (`GET /api/students/`, pages of 50, after linking a verified
 parent's roster children by phone, as Django does) and `GET /api/auth/me/`. The Worker sends them only
 for Supabase tokens and only when KV `sb_reads` is `on`. Check with `parity_parent.py` (56 scenarios).
+
+## Phase 5b: admin catalogue reads
+
+`store_admin.sql` answers the staff catalogue screens: categories, products (cursor by id, up to 200 a
+page), variants (cursor by SKU) and city prices, as lists and single items, with the catalogue scope and
+Django's object checks. Writes stay on Django: they clear its caches and log price changes. The Worker
+sends them only for Supabase tokens and only when KV `sb_admin` is `on`. Check with `parity_admin.py`
+(64 scenarios; on a database without `store_api.photo_meta` it masks the thumbnails of real photos).

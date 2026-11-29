@@ -256,6 +256,32 @@ for (const path of [`/api/orders/${ORDER}/?status=X`, '/api/orders/?updated_sinc
 r = await call('GET', `/api/orders/${ORDER}/`, { auth: ES, flags: ON });
 assert.ok(r.calls.every((c) => !c.url.startsWith(SB)));
 
+// Admin catalogue reads when sb_admin is on.
+const A_ON = { ...ON, sb_admin: 'on' };
+r = await call('GET', `/api/products/?category=${CITY}&active=&class=5&cursor=cD0x&page_size=200`, { auth: ES, flags: A_ON });
+assert.equal(r.calls[0].url, `${SB}/rpc/product_list`);
+{
+  const b = JSON.parse(r.calls[0].init.body);
+  assert.deepEqual(b.filters, { category: CITY, active: '', class: '5' });
+  assert.equal(b.cursor, 'cD0x');
+}
+r = await call('GET', `/api/variants/${ORDER}/`, { auth: ES, flags: A_ON });
+u = new URL(r.calls[0].url);
+assert.equal(u.pathname, '/rpc/variant_get');
+assert.equal(u.searchParams.get('id'), ORDER);
+r = await call('GET', '/api/categories/?page=2', { auth: ES, flags: A_ON });
+assert.equal(r.calls[0].url, `${SB}/rpc/category_list`);
+assert.equal(JSON.parse(r.calls[0].init.body).page, '2');
+r = await call('GET', `/api/city-prices/?city=${CITY}`, { auth: ES, flags: A_ON });
+assert.equal(r.calls[0].url, `${SB}/rpc/city_price_list`);
+for (const path of ['/api/products/?cursor=x&page=2', '/api/categories/?cursor=abc', '/api/products/?school=ABC',
+                    `/api/products/${ORDER}/photo/`, `/api/products/${ORDER}/?x=1`, '/api/variants/?search=x']) {
+  r = await call('GET', path, { auth: ES, flags: A_ON });
+  assert.ok(r.calls.every((c) => !c.url.startsWith(SB)), `should not reach Supabase: ${path}`);
+}
+r = await call('POST', '/api/products/', { auth: ES, flags: A_ON, body: '{}' });
+assert.ok(r.calls.every((c) => !c.url.startsWith(SB)));
+
 // Supabase says "let Django answer" -> Django
 globalThis.fetch = async (url) => {
   calls.push({ url: String(url) });
