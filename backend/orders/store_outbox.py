@@ -42,6 +42,11 @@ def run_job(kind: str, order_id: str, data: dict) -> None:
             tasks.release_expired_reservation.apply_async(args=[order_id], eta=run_at)
         else:
             tasks.release_expired_reservation.delay(order_id)
+    elif kind == "process_customisation_image":
+        # Django queues this after commit for every uploaded photo on a new order line.
+        from .image_tasks import process_customisation_image
+
+        process_customisation_image.delay(data["item"], data["key"])
     else:
         raise ValueError(f"unknown outbox job {kind!r}")
 

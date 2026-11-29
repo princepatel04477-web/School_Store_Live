@@ -101,6 +101,11 @@ def generate_presigned_upload(
     }
 
 
+def photo_link_key() -> bytes:
+    """The key that signs local photo download links: PHOTO_LINK_KEY, else SECRET_KEY."""
+    return (getattr(settings, "PHOTO_LINK_KEY", "") or settings.SECRET_KEY).encode("utf-8")
+
+
 def generate_presigned_download(file_key: str, expires_in: int = 900) -> str:
     """
     Generate a short-lived expiring URL for a private stored object.
@@ -121,7 +126,7 @@ def generate_presigned_download(file_key: str, expires_in: int = 900) -> str:
         )
 
     # Local storage fallback
-    secret = settings.SECRET_KEY.encode("utf-8")
+    secret = photo_link_key()
     expires_at = int(time.time()) + expires_in
     signature_payload = f"get:{file_key}:{expires_at}".encode("utf-8")
     sig = hmac.new(secret, signature_payload, hashlib.sha256).hexdigest()

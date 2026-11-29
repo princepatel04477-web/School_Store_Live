@@ -223,12 +223,16 @@ def local_storage_download_view(request):
     except ValueError:
         return HttpResponseBadRequest("Invalid expires parameter")
 
-    # Verify HMAC
-    secret = settings.SECRET_KEY.encode("utf-8")
-    payload = f"get:{key}:{expires}".encode("utf-8")
-    expected_sig = hmac.new(secret, payload, hashlib.sha256).hexdigest()
+    # Verify HMAC: links are signed with the photo link key (orders.storage.photo_link_key); a link
+    # made with SECRET_KEY before that key was set still works until it expires.
+    from .storage import photo_link_key
 
-    if not hmac.compare_digest(sig, expected_sig):
+    payload = f"get:{key}:{expires}".encode("utf-8")
+    valid = any(
+        hmac.compare_digest(sig, hmac.new(secret, payload, hashlib.sha256).hexdigest())
+        for secret in {photo_link_key(), settings.SECRET_KEY.encode("utf-8")}
+    )
+    if not valid:
         return HttpResponseForbidden("Invalid download signature")
 
     storage_dir = getattr(settings, "CUSTOMISATION_LOCAL_DIR", settings.MEDIA_ROOT / "customisations")

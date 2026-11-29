@@ -75,6 +75,15 @@ class Command(BaseCommand):
             "fit_use_shoulder": "1" if getattr(settings, "FIT_USE_SHOULDER", False) else "0",
             "fit_shoulder_min_confidence": str(getattr(settings, "FIT_SHOULDER_MIN_CONFIDENCE", 0.6)),
         }
+        # Photo download links (orders.storage): only the dedicated link key is ever copied, never
+        # SECRET_KEY. Without it, or with S3 storage, orders with photos stay on Django.
+        from django.urls import reverse
+
+        from orders.storage import get_storage_mode
+
+        local = get_storage_mode() == "local"
+        values["photo_link_key"] = getattr(settings, "PHOTO_LINK_KEY", "") if local else ""
+        values["photo_link_path"] = reverse("local-storage-download") if local else ""
         with connection.cursor() as cursor:
             cursor.execute("select to_regclass('store_pay.config') is not null")
             if not cursor.fetchone()[0]:

@@ -464,6 +464,10 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # --------------------------------------------------------------------------- #
 CUSTOMISATION_STORAGE_BUCKET = os.environ.get("CUSTOMISATION_STORAGE_BUCKET", "")
 CUSTOMISATION_LOCAL_DIR = BASE_DIR / "media" / "customisations"
+# Signs the short-lived photo download links of local storage. Kept apart from SECRET_KEY (which also
+# signs sign-in tokens) so Supabase can be given a copy to sign the same links (sync_store_api).
+# Empty: SECRET_KEY signs them, and orders with photos stay on Django.
+PHOTO_LINK_KEY = os.environ.get("PHOTO_LINK_KEY", "")
 CUSTOMISATION_MAX_IMAGE_BYTES = int(os.environ.get("CUSTOMISATION_MAX_IMAGE_BYTES", 1_500_000))  # ~1.5 MB client max
 # Child photos: consent text version, and how long original + print files stay after delivery.
 PHOTO_CONSENT_POLICY_VERSION = os.environ.get("PHOTO_CONSENT_POLICY_VERSION", "2026-10-13")

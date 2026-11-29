@@ -19,6 +19,8 @@ from decimal import Decimal
 from unittest import mock
 
 from django.db import connection, transaction
+from django.test import override_settings
+from django.urls import reverse
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts import supabase_auth
@@ -35,6 +37,8 @@ from schools.models import City, School, SchoolBranch, Student
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 TS_RE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)")
 MISSING = "11111111-2222-4333-8444-555555555555"
+LINK_RE = re.compile(r"\?key=([^&\"]+)&expires=(\d+)&signature=([0-9a-f]{64})")
+PHOTO_KEY = "parity-photo-link-key"
 
 
 class Rollback(Exception):
@@ -141,6 +145,7 @@ def fixture():
 
 def norm(value, names):
     text = json.dumps(value, sort_keys=True, default=str)
+    text = LINK_RE.sub(lambda m: f"?key={m.group(1)}&expires=<expires>&signature=<signature>", text)
     for k, nm in names.items():
         text = text.replace(k, nm)
     text = UUID_RE.sub("<id>", text)
@@ -188,7 +193,7 @@ def written(fx):
     }
 
 
-def run(kind, as_user, target, data, engine, method="patch"):
+def run(kind, as_user, target, data, engine, method="patch", links=True):
     out = {}
     try:
         with transaction.atomic():
@@ -197,7 +202,8 @@ def run(kind, as_user, target, data, engine, method="patch"):
             body = fill(fx, data)
             jobs = []
             if engine == "django":
-                with mock.patch.object(order_tasks.refresh_order_summary, "delay",
+                with override_settings(PHOTO_LINK_KEY=PHOTO_KEY), \
+                     mock.patch.object(order_tasks.refresh_order_summary, "delay",
                                        lambda oid: jobs.append(("refresh_order_summary", str(oid), None))), \
                      mock.patch.object(order_tasks.send_order_status_push, "delay",
                                        lambda oid, s: jobs.append(("send_order_status_push", str(oid), s))):
@@ -220,6 +226,10 @@ def run(kind, as_user, target, data, engine, method="patch"):
                 with connection.cursor() as cur:
                     cur.execute("select coalesce(max(id), 0) from store_pay.outbox")
                     last_job = cur.fetchone()[0]
+                    cur.execute("delete from store_pay.config where key in ('photo_link_key', 'photo_link_path')")
+                    if links:
+                        cur.execute("insert into store_pay.config (key, value) values ('photo_link_key', %s), "
+                                    "('photo_link_path', %s)", [PHOTO_KEY, reverse("local-storage-download")])
                     cur.execute("select set_config('request.jwt.claims', %s, true)", [claims(user)])
                     if kind == "one":
                         cur.execute("select store_pay.order_set_status(%s, %s::jsonb)",
@@ -283,6 +293,7 @@ CASES = {
     "same status": ONE("boss", "@placed", {"status": "PLACED"}),
     "boss on another city": ONE("boss", "@far", {"status": "CONFIRMED"}),
     "branch order, school admin": ONE("school_admin", "@branch", {"status": "CONFIRMED"}),
+    "order with an uploaded photo": ONE("boss", "@upload", {"status": "CONFIRMED"}),
 
     "bulk boss confirms a mix": BULK("boss", {"order_ids": ["@placed", "@packed", "@online_unpaid", "@far", "@missing",
                                                             "@placed2"], "status": "CONFIRMED"}),
@@ -314,7 +325,6 @@ TO_DJANGO = {
     "branch teacher, no school": ONE("branch_teacher", "@branch", {"status": "CONFIRMED"}),
     "unknown order": ONE("boss", "@missing", {"status": "CONFIRMED"}),
     "retailer": ONE("retailer", "@placed", {"status": "CONFIRMED"}),
-    "order with an uploaded photo": ONE("boss", "@upload", {"status": "CONFIRMED"}),
     "status a number": ONE("boss", "@placed", {"status": 5}),
     "note a number": ONE("boss", "@placed", {"status": "CONFIRMED", "note": 7}),
     "bulk id not a uuid": BULK("boss", {"order_ids": ["@placed", "abc"], "status": "CONFIRMED"}),
@@ -339,8 +349,9 @@ for name, (kind, who, target, data, method) in CASES.items():
 print(f"status parity: {ok}/{ok + bad} match")
 
 handed = 0
+TO_DJANGO["photo link key not copied yet"] = ONE("boss", "@upload", {"status": "CONFIRMED"})
 for name, (kind, who, target, data, method) in TO_DJANGO.items():
-    sb = run(kind, who, target, data, "supabase", method)
+    sb = run(kind, who, target, data, "supabase", method, links=not name.startswith("photo link"))
     dj = run(kind, who, target, data, "django", method) if sb["answer"][0] != 0 else None
     if sb["answer"][0] == 0 and sb["jobs"] == [] and sb["audit"] == []:
         handed += 1

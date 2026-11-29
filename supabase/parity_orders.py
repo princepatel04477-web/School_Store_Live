@@ -1,6 +1,7 @@
 """Compare Supabase's quote and place-order (supabase/store_orders.sql) with Django's OrderViewSet,
 including orders with a child's measurement (size suggestions from catalog/sizing.py) and with
-customisation (text and select; uploaded photos stay on Django).
+customisation (text, choices and uploaded photos: signed download links and the image job).
+Photo links are compared with their expiry and signature masked; every signature is checked separately.
 
 Run inside a Django environment whose database has store_pay + store_checkout + store_orders (the test copy):
     python manage.py shell -c "exec(open('/tmp/parity_orders.py').read())"
@@ -29,6 +30,14 @@ from accounts.models import User
 from catalog.models import Category, Product, ProductCityPrice, ProductVariant, SizeChartRow
 from inventory.models import StockBalance, StockMovement
 from inventory.services import india_stock_city
+import hashlib
+import hmac
+from urllib.parse import unquote_plus
+
+from django.conf import settings
+from django.urls import reverse
+
+from orders import image_tasks
 from orders import tasks as order_tasks
 from orders.models import Order, OrderItem, OrderStatusEvent
 from orders.views import OrderViewSet
@@ -38,6 +47,8 @@ KEY_ID, KEY_SECRET, HOOK_SECRET = "rzp_test_parity", "parity-key-secret", "parit
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 TS_RE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)")
 ORD_RE = re.compile(r"ORD-[0-9A-F]{16}")
+LINK_RE = re.compile(r"\?key=([^&\"]+)&expires=(\d+)&signature=([0-9a-f]{64})")
+PHOTO_KEY = "parity-photo-link-key"
 
 
 class Rollback(Exception):
@@ -156,8 +167,22 @@ def fixture(spec):
     return {"users": users, "student": student, "v": v, "tag": tag, "names": names, "dup": dup}
 
 
+def links_ok(value):
+    """Every photo link in the answer is signed for its key and expires in about 15 minutes."""
+    now = int(time.time())
+    keys = {PHOTO_KEY.encode(), settings.SECRET_KEY.encode()}
+    for key, expires, sig in LINK_RE.findall(json.dumps(value)):
+        payload = f"get:{unquote_plus(key)}:{expires}".encode()
+        if not any(hmac.compare_digest(sig, hmac.new(k, payload, hashlib.sha256).hexdigest()) for k in keys):
+            return False
+        if not 880 <= int(expires) - now <= 905:
+            return False
+    return True
+
+
 def norm(value, names):
     text = json.dumps(value, sort_keys=True, default=str)
+    text = LINK_RE.sub(lambda m: f"?key={m.group(1)}&expires=<expires>&signature=<signature>", text)
     for k, n in names.items():
         text = text.replace(k, n)
     text = UUID_RE.sub("<id>", text)
@@ -219,7 +244,7 @@ def written(fx, before):
     return {"orders": orders, "stock": stock, "measurements": measurements}
 
 
-def run(spec, kind, as_user, data, engine, header=None, repeat=1, usable=True, shoulder=False):
+def run(spec, kind, as_user, data, engine, header=None, repeat=1, usable=True, shoulder=False, links=True):
     out = {}
     try:
         with transaction.atomic():
@@ -233,7 +258,10 @@ def run(spec, kind, as_user, data, engine, header=None, repeat=1, usable=True, s
                 if engine == "django":
                     with override_settings(RAZORPAY_KEY_ID=keys[0], RAZORPAY_KEY_SECRET=keys[1],
                                            RAZORPAY_WEBHOOK_SECRET=keys[2], DEBUG=False,
-                                           FIT_USE_SHOULDER=bool(shoulder), FIT_SHOULDER_MIN_CONFIDENCE=0.6), \
+                                           FIT_USE_SHOULDER=bool(shoulder), FIT_SHOULDER_MIN_CONFIDENCE=0.6,
+                                           PHOTO_LINK_KEY=PHOTO_KEY), \
+                         mock.patch.object(image_tasks.process_customisation_image, "delay",
+                                           lambda item_id, key: jobs.append(("process_customisation_image", key))), \
                          mock.patch.object(order_tasks.send_order_confirmation, "delay",
                                            lambda oid: jobs.append(("send_order_confirmation", None))), \
                          mock.patch.object(order_tasks.refresh_order_summary, "delay",
@@ -261,6 +289,10 @@ def run(spec, kind, as_user, data, engine, header=None, repeat=1, usable=True, s
                                 cur.execute("insert into store_pay.config (key, value) values (%s, %s)", [k, val])
                         cur.execute("delete from store_pay.config where key in ('fit_use_shoulder', "
                                     "'fit_shoulder_min_confidence')")
+                        cur.execute("delete from store_pay.config where key in ('photo_link_key', 'photo_link_path')")
+                        if links:  # False: Django has not copied the photo link key yet
+                            cur.execute("insert into store_pay.config (key, value) values ('photo_link_key', %s), "
+                                        "('photo_link_path', %s)", [PHOTO_KEY, reverse("local-storage-download")])
                         if shoulder is not None:  # None: Django has not copied the setting yet
                             cur.execute("insert into store_pay.config (key, value) values ('fit_use_shoulder', %s), "
                                         "('fit_shoulder_min_confidence', '0.6')", ["1" if shoulder else "0"])
@@ -276,6 +308,9 @@ def run(spec, kind, as_user, data, engine, header=None, repeat=1, usable=True, s
                         cur.execute("select kind, order_id, data from store_pay.outbox where id > %s order by id", [last_job])
                         for jk, joid, jdata in cur.fetchall():
                             jdata = jdata if isinstance(jdata, dict) else json.loads(jdata or "{}")
+                            if jk == "process_customisation_image":
+                                jobs.append((jk, jdata["key"]))
+                                continue
                             if jk == "release_expired_reservation":
                                 o = Order.objects.get(pk=joid)
                                 from django.utils.dateparse import parse_datetime
@@ -284,6 +319,7 @@ def run(spec, kind, as_user, data, engine, header=None, repeat=1, usable=True, s
                             else:
                                 jobs.append((jk, None))
             out = {"answers": [(s, norm(b, fx["names"])) for s, b in answers], "jobs": sorted(jobs, key=str),
+                   "links_ok": all(links_ok(b) for _, b in answers),
                    **written(fx, before)}
             raise Rollback
     except Rollback:
@@ -459,6 +495,27 @@ CUSTOM_CASES = {
     "custom: quote": quote(C("c_house", {"house_badge": "Green"})),
     "custom: quote, wrong": quote(C("c_idcard", {"name": "Asha"})),
 }
+UP = "customisations/parity/child photo+1.jpg"  # a space and a plus: quote_plus matters
+PHOTO_CASES = {
+    "photo: ID card with an uploaded photo": order(C("c_idcard", {"name": "Asha", "klass": "5", "blood": "A+",
+                                                                  "photo": UP})),
+    "photo: thumb, print and status given": order(C("c_idcard", {"name": "Asha", "klass": "5", "blood": "A+",
+                                                                 "photo": UP, "photo_thumb": "customisations/t.jpg",
+                                                                 "photo_print": "", "photo_status": None})),
+    "photo: guessed image key": order(C("plain", {"cover_art": "customisations/c.png", "words": "hi"})),
+    "photo: upload under a text field": order(C("c_idcard", {"name": "Asha", "klass": "5", "blood": "A+",
+                                                             "note": "customisations/n.webp"})),
+    "photo: two photos, two lines": order(C("c_idcard", {"name": "Asha", "klass": "5", "blood": "A+", "photo": UP}),
+                                          C("plain", {"image": "customisations/p/2.jpg"})),
+    "photo: cash order by a teacher": order(C("c_idcard", {"name": "Asha", "klass": "5", "blood": "A+",
+                                                           "photo": "customisations/t/x.jpg"}), payment_method="COD"),
+    "photo: wrong field with a photo": order(C("c_idcard", {"klass": "5", "photo": UP})),
+    "photo: quote": quote(C("c_idcard", {"name": "Asha", "klass": "5", "blood": "A+", "photo": UP})),
+}
+for name, body in PHOTO_CASES.items():
+    CASES[name] = ({}, "quote" if name == "photo: quote" else "create", "teacher" if "teacher" in name else "parent",
+                   body, {})
+
 for name, body in CUSTOM_CASES.items():
     CASES[name] = ({}, "quote" if name.startswith("custom: quote") else "create", "parent", body, {})
 
@@ -481,10 +538,14 @@ TO_DJANGO = {
     "fit: fit is a list": ({}, "quote", "parent", quote(I("s30"), fit=[128, 27]), {}),
     "fit: sure reading, setting not copied": ({}, "create", "parent",
                                               order(I("s30", fit=F(123, 22, shoulder_cm=29, **SURE))), {"shoulder": None}),
-    "custom: uploaded photo": ({}, "create", "parent", order(C("c_idcard", {"name": "Asha", "klass": "5", "blood": "A+",
-                                                                        "photo": "customisations/x/a.jpg"})), {}),
-    "custom: uploaded photo under another key": ({}, "quote", "parent", quote(C("c_house", {"house_badge": "Red",
-                                                                                       "img": "customisations/b.png"})), {}),
+    "photo: link key not copied yet": ({}, "create", "parent", order(C("c_idcard", {"name": "Asha", "klass": "5",
+                                                                                    "blood": "A+", "photo": UP})),
+                                        {"links": False}),
+    "photo: quote, link key not copied yet": ({}, "quote", "parent", quote(C("c_house", {"house_badge": "Red",
+                                                                                   "img": "customisations/b.png"})),
+                                               {"links": False}),
+    "photo: thumb is a number": ({}, "create", "parent", order(C("c_idcard", {"name": "Asha", "klass": "5", "blood": "A+",
+                                                                              "photo": UP, "photo_thumb": 7})), {}),
     "custom: data is a list": ({}, "create", "parent", order(C("c_house", ["Red"])), {}),
     "custom: data is null": ({}, "create", "parent", order(C("c_house", None)), {}),
     "custom: data is empty text": ({}, "create", "parent", order(C("c_house", "")), {}),
