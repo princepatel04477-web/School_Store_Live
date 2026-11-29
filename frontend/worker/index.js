@@ -471,6 +471,9 @@ const PANEL_ROUTES = {
                               dates: { date_from: ['date_from'], date_to: ['date_to'] } },
   '/api/panel/filters/': { fn: 'panel_filters', keys: ['school'] },
   '/api/panel/schools/': { fn: 'panel_schools', keys: [] },
+  '/api/panel/teacher-summary/': { fn: 'panel_teacher_summary', keys: ['school'] },
+  '/api/panel/city-daily-sales/': { fn: 'panel_city_daily_sales', keys: ['city', 'date'], uuids: ['city'],
+                                    dates: { date: ['date'] } },
 };
 const LOWER_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const PANEL_ANSWERS = new Set([200, 400, 403, 404]);
@@ -482,10 +485,10 @@ function panelArgs(route, p) {
     seen.add(key);
   }
   const args = {};
-  if (route.keys.includes('school')) {
-    const school = p.get('school') || '';
-    if (school && !LOWER_UUID.test(school)) return null;
-    args.school = school;
+  for (const key of route.uuids || (route.keys.includes('school') ? ['school'] : [])) {
+    const v = p.get(key) || '';
+    if (v && !LOWER_UUID.test(v)) return null;
+    args[key] = v;
   }
   for (const [arg, names] of Object.entries(route.dates || {})) {
     let value = '';

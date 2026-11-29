@@ -24,7 +24,8 @@ from accounts import supabase_auth
 from accounts.models import User
 from analytics.models import DailySalesSummary, DailySchoolTotal
 from catalog.models import Category
-from panel.views import CommissionView, DashboardView, PanelFilterOptionsView, PanelSchoolsView
+from panel.views import (CityDailySalesView, CommissionView, DashboardView, PanelFilterOptionsView,
+                         PanelSchoolsView, TeacherSummaryView)
 from schools.models import City, School, Student
 
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -82,7 +83,8 @@ def fixture():
         names[str(obj.id)] = f"<{key}>"
     names.update({str(c.id): f"<category:{i}>" for i, c in enumerate(cats)})
     names[tag] = "<tag>"
-    return {"users": users, "school": school, "plain": plain, "ten": ten, "closed": closed, "far": far, "names": names}
+    return {"users": users, "school": school, "plain": plain, "ten": ten, "closed": closed, "far": far, "names": names,
+            "city": city, "other_city": other_city}
 
 
 def norm(value, names):
@@ -98,9 +100,10 @@ def claims(user):
 
 
 VIEWS = {"dashboard": DashboardView, "commission": CommissionView, "filters": PanelFilterOptionsView,
-         "schools": PanelSchoolsView}
+         "schools": PanelSchoolsView, "city_daily_sales": CityDailySalesView, "teacher_summary": TeacherSummaryView}
 ARGS = {"dashboard": ("school", ("date_from", "from"), ("date_to", "to")),
-        "commission": ("school", ("date_from",), ("date_to",)), "filters": ("school",), "schools": ()}
+        "commission": ("school", ("date_from",), ("date_to",)), "filters": ("school",), "schools": (),
+        "city_daily_sales": ("city", "date"), "teacher_summary": ("school",)}
 
 
 def run(page, as_user, params, engine):
@@ -111,7 +114,7 @@ def run(page, as_user, params, engine):
             user = fx["users"][as_user]
             q = {k: (str(fx[v[1:]].id) if isinstance(v, str) and v.startswith("@") else v) for k, v in params.items()}
             if engine == "django":
-                req = APIRequestFactory().get(f"/api/panel/{page}/", q)
+                req = APIRequestFactory().get(f"/api/panel/{page.replace('_', '-')}/", q)
                 force_authenticate(req, user=user)
                 res = VIEWS[page].as_view()(req)
                 res.render()
@@ -169,6 +172,15 @@ CASES["dashboard: weekly buckets"] = ("dashboard", "school_admin", {"date_from":
 for who in ("boss", "admin", "school_admin", "closed_admin", "lost_admin", "teacher", "parent", "other_admin"):
     CASES[f"filters: {who}"] = ("filters", who, {})
     CASES[f"schools: {who}"] = ("schools", who, {})
+for who in ("boss", "admin", "other_admin", "school_admin", "teacher", "parent", "retailer", "lost_admin"):
+    CASES[f"city sales: {who}"] = ("city_daily_sales", who, {})
+    CASES[f"teacher summary: {who}"] = ("teacher_summary", who, {})
+CASES["city sales: boss picks a city"] = ("city_daily_sales", "boss", {"city": "@city"})
+CASES["city sales: boss picks a day"] = ("city_daily_sales", "boss", {"city": "@city", "date": "2026-03-02"})
+CASES["city sales: admin, a quiet day"] = ("city_daily_sales", "admin", {"date": "2020-01-01", "city": "@other_city"})
+CASES["city sales: boss, unknown city"] = ("city_daily_sales", "boss", {"city": "11111111-2222-4333-8444-555555555555"})
+CASES["teacher summary: boss picks a school"] = ("teacher_summary", "boss", {"school": "@ten"})
+CASES["teacher summary: teacher, another school"] = ("teacher_summary", "teacher", {"school": "@ten"})
 CASES["filters: boss picks a school"] = ("filters", "boss", {"school": "@school"})
 CASES["filters: admin, other city school"] = ("filters", "admin", {"school": "@far"})
 

@@ -186,6 +186,18 @@ for (const [path, opts] of [['/api/panel/dashboard/', { auth: HS, flags: P_ON }]
   assert.ok(r.calls.every((c) => !c.url.startsWith(SB)) && r.calls.some((c) => c.url.startsWith(DJ)));
 }
 
+r = await call('GET', `/api/panel/city-daily-sales/?city=${CITY}&date=2026-11-02`, { auth: ES, flags: P_ON });
+u = new URL(r.calls[0].url);
+assert.equal(u.pathname, '/rpc/panel_city_daily_sales');
+assert.equal(u.searchParams.get('city'), CITY);
+assert.equal(u.searchParams.get('date'), '2026-11-02');
+r = await call('GET', '/api/panel/teacher-summary/', { auth: ES, flags: P_ON });
+assert.equal(new URL(r.calls[0].url).pathname, '/rpc/panel_teacher_summary');
+r = await call('GET', '/api/panel/city-daily-sales/?date=2/11/2026', { auth: ES, flags: P_ON });
+assert.ok(r.calls.every((c) => !c.url.startsWith(SB)));
+r = await call('GET', '/api/panel/size-accuracy/', { auth: ES, flags: P_ON });
+assert.ok(r.calls.every((c) => !c.url.startsWith(SB)));
+
 // Panel lists: POST with filters, the link base and the cursor.
 r = await call('GET', `/api/panel/orders/?class=5&from=2026-11-01&placed_by=TEACHER&page_size=2&cursor=bz0x`, { auth: ES, flags: P_ON });
 assert.equal(r.calls[0].url, `${SB}/rpc/panel_orders`);

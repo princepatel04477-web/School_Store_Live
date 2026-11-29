@@ -13,6 +13,10 @@
 --   store_pay.panel_student_orders   = .orders           GET /api/panel/students/<id>/orders/
 --   store_pay.panel_teachers    = PanelTeacherViewSet.list    GET /api/panel/teachers/   (pages of 25)
 -- Paging links are built as Django REST framework builds them, from the URL the Worker passes.
+--   store_pay.panel_city_daily_sales = CityDailySalesView  GET /api/panel/city-daily-sales/
+--   store_pay.panel_teacher_summary  = TeacherSummaryView  GET /api/panel/teacher-summary/
+-- Django keeps the writes (children, teacher sign-ins), the size-advice report, and the export, tailor-sheet
+-- and import jobs (Celery builds those files on the store server).
 -- with panel/services.py (resolve_school, resolve_range, summary_totals, category_breakdown, daily_trend,
 -- commission_payload) and the panel serializers. Each returns {"status", "body"} (status 0 = let Django answer).
 -- Needs store_checkout.sql and store_boss.sql (caller, formatting, _q_half_even, _today).
@@ -835,6 +839,107 @@ BEGIN
                  ORDER BY y.first_name, y.last_name, y.username OFFSET (pg - 1) * size LIMIT size) x), '[]'::jsonb)));
 END $$;
 
+-- ======================================================================================================
+-- City daily sales and the teacher's summary (rollup reads).
+-- ======================================================================================================
+
+-- One point a day over [d_from, d_to] from DailySchoolTotal rows of a city or a school (fill_series, "day").
+CREATE OR REPLACE FUNCTION store_pay._day_trend(p_city uuid, p_school uuid, d_from date, d_to date, with_units boolean,
+                                                money_key text) RETURNS jsonb LANGUAGE sql STABLE AS $$
+  SELECT coalesce(jsonb_agg(jsonb_build_object('date', g.d::date::text, 'orders', coalesce(s.orders, 0),
+                                               money_key, store_pay._dec(coalesce(s.revenue, 0.00)))
+                            || CASE WHEN with_units THEN jsonb_build_object('units', coalesce(s.units, 0)) ELSE '{}'::jsonb END
+                            ORDER BY g.d), '[]'::jsonb)
+  FROM generate_series(d_from, d_to, interval '1 day') g(d)
+  LEFT JOIN (SELECT t.date, sum(t.orders) AS orders, sum(t.units) AS units, sum(t.revenue) AS revenue
+             FROM public.analytics_dailyschooltotal t
+             WHERE t.date BETWEEN d_from AND d_to
+               AND (p_city IS NULL OR t.city_id = p_city) AND (p_school IS NULL OR t.school_id = p_school)
+             GROUP BY t.date) s ON s.date = g.d::date
+$$;
+
+-- GET /api/panel/city-daily-sales/   p_city '' or a UUID; p_date '' or YYYY-MM-DD
+CREATE OR REPLACE FUNCTION store_pay.panel_city_daily_sales(p_city text DEFAULT '', p_date text DEFAULT '') RETURNS json
+LANGUAGE plpgsql STABLE AS $$
+DECLARE
+  u store_pay.caller := store_pay._caller();
+  v_city uuid;
+  c public.schools_city;
+  d date;
+  t_orders bigint; t_units bigint; t_rev numeric;
+BEGIN
+  IF u IS NULL THEN RETURN store_pay._to_django(); END IF;
+  IF u.role NOT IN ('BOSS', 'ADMIN', 'SCHOOL_ADMIN', 'TEACHER', 'PARENT') THEN
+    RETURN store_pay._ret(403, '{"detail": "You do not have permission to perform this action."}');
+  END IF;
+  IF u.role NOT IN ('BOSS', 'ADMIN') THEN
+    RETURN store_pay._ret(403, '{"detail": "Only Boss or Admin can access city daily sales."}');
+  END IF;
+  IF u.role = 'ADMIN' THEN
+    IF u.city_id IS NULL THEN RETURN store_pay._ret(403, '{"detail": "Admin has no assigned city."}'); END IF;
+    v_city := u.city_id;
+  ELSIF p_city <> '' THEN
+    v_city := p_city::uuid;
+  ELSE
+    SELECT x.id INTO v_city FROM public.schools_city x WHERE x.active ORDER BY x.name LIMIT 1;
+  END IF;
+  IF v_city IS NULL THEN RETURN store_pay._ret(400, '{"detail": "City is required."}'); END IF;
+  d := coalesce(nullif(p_date, '')::date, store_pay._today());
+  SELECT * INTO c FROM public.schools_city x WHERE x.id = v_city;
+  IF c.id IS NULL THEN RETURN store_pay._ret(404, '{"detail": "City not found."}'); END IF;
+
+  SELECT coalesce(sum(orders), 0), coalesce(sum(units), 0), coalesce(sum(revenue), 0.00) INTO t_orders, t_units, t_rev
+  FROM public.analytics_dailyschooltotal WHERE date = d AND analytics_dailyschooltotal.city_id = c.id;
+
+  RETURN store_pay._ret(200, jsonb_build_object(
+    'date', d::text,
+    'trend', store_pay._day_trend(c.id, NULL, d - 29, d, true, 'revenue'),
+    'city', jsonb_build_object('id', c.id::text, 'name', c.name, 'code', c.code),
+    'totals', jsonb_build_object('orders', t_orders, 'units', t_units, 'revenue', store_pay._dec(t_rev)),
+    'categories', coalesce((SELECT jsonb_agg(jsonb_build_object(
+                     'category_id', coalesce(x.category_id::text, 'None'), 'category_name', x.name,
+                     'orders', coalesce(x.orders, 0), 'units', coalesce(x.units, 0),
+                     'revenue', store_pay._dec(coalesce(x.revenue, 0.00))) ORDER BY x.revenue DESC NULLS LAST)
+                   FROM (SELECT s.category_id, k.name, sum(s.orders) AS orders, sum(s.units) AS units, sum(s.revenue) AS revenue
+                         FROM public.analytics_dailysalessummary s LEFT JOIN public.catalog_category k ON k.id = s.category_id
+                         WHERE s.date = d AND s.city_id = c.id GROUP BY s.category_id, k.name) x), '[]'::jsonb),
+    'schools', coalesce((SELECT jsonb_agg(jsonb_build_object(
+                  'school_id', t.school_id::text, 'school_name', sc.name, 'school_code', sc.code,
+                  'orders', t.orders, 'units', t.units, 'revenue', store_pay._dec(t.revenue)) ORDER BY t.revenue DESC)
+                FROM public.analytics_dailyschooltotal t JOIN public.schools_school sc ON sc.id = t.school_id
+                WHERE t.date = d AND t.city_id = c.id), '[]'::jsonb)));
+END $$;
+
+-- GET /api/panel/teacher-summary/
+CREATE OR REPLACE FUNCTION store_pay.panel_teacher_summary(p_school text DEFAULT '') RETURNS json
+LANGUAGE plpgsql STABLE AS $$
+DECLARE
+  u store_pay.caller := store_pay._caller();
+  sc record;
+  today date := store_pay._today();
+  m_orders bigint; m_units bigint; m_gross numeric;
+  t_orders bigint; t_gross numeric;
+BEGIN
+  IF u IS NULL THEN RETURN store_pay._to_django(); END IF;
+  IF u.role NOT IN ('BOSS', 'ADMIN', 'SCHOOL_ADMIN', 'TEACHER') THEN
+    RETURN store_pay._ret(403, '{"detail": "You do not have permission to perform this action."}');
+  END IF;
+  SELECT * INTO sc FROM store_pay._panel_school(u, p_school);
+  IF sc.bad IS NOT NULL THEN RETURN sc.bad; END IF;
+  SELECT coalesce(sum(orders), 0), coalesce(sum(units), 0), coalesce(sum(revenue), 0.00) INTO m_orders, m_units, m_gross
+  FROM public.analytics_dailyschooltotal WHERE school_id = (sc.school).id AND date BETWEEN date_trunc('month', today)::date AND today;
+  SELECT coalesce(sum(orders), 0), coalesce(sum(revenue), 0.00) INTO t_orders, t_gross
+  FROM public.analytics_dailyschooltotal WHERE school_id = (sc.school).id AND date = today;
+  RETURN store_pay._ret(200, jsonb_build_object(
+    'school', jsonb_build_object('id', (sc.school).id::text, 'name', (sc.school).name, 'code', (sc.school).code),
+    'students', (SELECT jsonb_build_object('total', count(*), 'pending', count(*) FILTER (WHERE s.approval_status = 'PENDING'))
+                 FROM public.schools_student s WHERE s.school_id = (sc.school).id),
+    'month', jsonb_build_object('date_from', date_trunc('month', today)::date::text, 'date_to', today::text,
+                                'orders', m_orders, 'units', m_units, 'gross_sales', store_pay._dec(m_gross)),
+    'today', jsonb_build_object('orders', t_orders, 'gross_sales', store_pay._dec(t_gross)),
+    'trend', store_pay._day_trend(NULL, (sc.school).id, today - 29, today, false, 'gross_sales')));
+END $$;
+
 RESET ROLE;
 
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA store_pay FROM PUBLIC;
@@ -883,7 +988,14 @@ BEGIN
              page text DEFAULT '', page_size text DEFAULT '') RETURNS json
              LANGUAGE sql STABLE SECURITY DEFINER SET search_path = store_pay, public, pg_temp
              AS 'SELECT store_pay.panel_teachers(school, base, page, page_size)'$f$;
-  FOREACH fn IN ARRAY ARRAY['panel_dashboard(text, text, text)', 'panel_commission(text, text, text)',
+  EXECUTE $f$CREATE OR REPLACE FUNCTION store_api.panel_city_daily_sales(city text DEFAULT '', date text DEFAULT '')
+             RETURNS json LANGUAGE sql STABLE SECURITY DEFINER SET search_path = store_pay, public, pg_temp
+             AS 'SELECT store_pay.panel_city_daily_sales(city, date)'$f$;
+  EXECUTE $f$CREATE OR REPLACE FUNCTION store_api.panel_teacher_summary(school text DEFAULT '') RETURNS json
+             LANGUAGE sql STABLE SECURITY DEFINER SET search_path = store_pay, public, pg_temp
+             AS 'SELECT store_pay.panel_teacher_summary(school)'$f$;
+  FOREACH fn IN ARRAY ARRAY['panel_city_daily_sales(text, text)', 'panel_teacher_summary(text)',
+                            'panel_dashboard(text, text, text)', 'panel_commission(text, text, text)',
                             'panel_filters(text)', 'panel_schools()',
                             'panel_orders(text, jsonb, text, text, text)', 'panel_payments_to_check(text)',
                             'panel_students(text, jsonb, text, text, text)', 'panel_students_pending(text)',
