@@ -45,3 +45,15 @@ Pieces:
   Run it after changing either side.
 
 When `catalog/public.py` changes, change `store_api.sql` the same way and run `parity_check.py`.
+
+## Phase 3c: quote and place an order
+
+`store_orders.sql` copies `POST /api/orders/quote/` and `POST /api/orders/` (OrderQuoteSerializer,
+OrderCreateSerializer, calculate_order_pricing_and_validate) onto the same tables. The Worker sends them
+to `store_api.order_quote` / `store_api.order_create` only for Supabase tokens and only when KV `sb_orders`
+is `on`. Django still answers orders with a child measurement (`fit`) or customisation, every request DRF
+would reject while reading fields, and children with a typed class but no class record (status 0).
+The order text message, the summary refresh and the 15-minute hold release go through `store_pay.outbox`.
+
+Apply after `store_checkout.sql`, then check with `parity_orders.py` on the test copy (49 scenarios plus
+15 that must go to Django). Switch off: set KV `sb_orders` to anything but `on`.

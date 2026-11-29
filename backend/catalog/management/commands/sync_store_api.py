@@ -69,6 +69,8 @@ class Command(BaseCommand):
             "razorpay_webhook_secret": getattr(settings, "RAZORPAY_WEBHOOK_SECRET", ""),
             "razorpay_key_id": getattr(settings, "RAZORPAY_KEY_ID", ""),
             "razorpay_key_secret": getattr(settings, "RAZORPAY_KEY_SECRET", ""),
+            # inventory.services.sales_stock_city: one India stock, or each city's own (supabase/store_orders.sql)
+            "stock_scope": "india" if getattr(settings, "INDIA_STOCK", True) else "city",
         }
         with connection.cursor() as cursor:
             cursor.execute("select to_regclass('store_pay.config') is not null")

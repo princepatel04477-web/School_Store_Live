@@ -322,6 +322,64 @@ async function checkoutToSupabase(request, env, url, bodyBytes) {
   }
 }
 
+// ---- Phase 3c: quote and place an order on Supabase ----
+//
+// POST /api/orders/quote/ and POST /api/orders/ run as store_api.order_quote / order_create
+// (supabase/store_orders.sql) for callers holding a Supabase access token. Opt-in: only when KV
+// "sb_orders" is "on". Only a JSON object body is sent, with the Idempotency-Key header as the key's
+// fallback. Supabase hands orders with a measurement or customisation, and every request DRF would
+// reject, back to Django (status 0). If the answer is lost after Supabase saved the order, Django
+// returns that same order for the same key, so a retry never makes a second one.
+const ORDER_FN = { '/api/orders/quote/': 'order_quote', '/api/orders/': 'order_create' };
+const ORDER_STATUSES = {
+  order_quote: new Set([200, 400, 403]),
+  order_create: new Set([201, 400, 403, 409]),
+};
+
+async function ordersToSupabase(request, env, url, bodyBytes) {
+  if (request.method !== 'POST' || url.search || !env.STORE_EDGE_SECRET) return null;
+  const fn = ORDER_FN[url.pathname];
+  if (!fn || bearerAlg(request) !== 'ES256') return null;
+  if (!/^application\/json\s*(;|$)/i.test(request.headers.get('content-type') || '')) return null;
+  const [origin, switchValue] = await Promise.all([
+    env.CONFIG.get('sb_origin', { cacheTtl: 60 }),
+    env.CONFIG.get('sb_orders', { cacheTtl: 60 }),
+  ]);
+  if (!origin || switchValue !== 'on') return null;
+  let data;
+  try {
+    data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bodyBytes || new Uint8Array()));
+  } catch (_) {
+    return null;
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  const args = fn === 'order_create'
+    ? { data, idempotency_key: request.headers.get('Idempotency-Key') || '' }
+    : { data };
+  try {
+    const res = await fetch(new URL(`/rpc/${fn}`, origin).toString(), {
+      method: 'POST',
+      headers: {
+        'x-store-edge': env.STORE_EDGE_SECRET,
+        Authorization: request.headers.get('Authorization'),
+        'content-type': 'application/json',
+        accept: 'application/json',
+      },
+      body: JSON.stringify(args),
+      signal: AbortSignal.timeout(SUPABASE_TIMEOUT_MS * 2),
+    });
+    if (res.status !== 200) return null;
+    const answer = await res.json();
+    if (!answer || !ORDER_STATUSES[fn].has(answer.status)) return null;
+    return attachCors(new Response(JSON.stringify(answer.body), {
+      status: answer.status,
+      headers: { 'content-type': 'application/json', 'x-served-by': 'supabase', 'cache-control': 'no-store' },
+    }), request);
+  } catch (_) {
+    return null;
+  }
+}
+
 // ---- Phase 4a: the boss dashboard reads from Supabase ----
 //
 // GET /api/panel/boss/{kpis,filters,charts/...}/ run as store_api.boss_* (supabase/store_boss.sql) for
@@ -453,7 +511,8 @@ export default {
       if (sb) return sb;
     }
     if (url.pathname.startsWith('/api/orders/')) {
-      const sb = await checkoutToSupabase(request, env, url, bodyBytes);
+      const sb = (await ordersToSupabase(request, env, url, bodyBytes))
+        || (await checkoutToSupabase(request, env, url, bodyBytes));
       if (sb) return sb;
     }
 
