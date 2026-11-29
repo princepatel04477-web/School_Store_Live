@@ -655,7 +655,8 @@ class PanelSchoolsView(APIView):
                         "id": school.id,
                         "name": school.name,
                         "code": school.code,
-                        "city_name": school.city.name,
+                        # a school without a city used to crash the whole list
+                        "city_name": school.city.name if school.city_id else "",
                     }
                     for school in rows
                 ]
