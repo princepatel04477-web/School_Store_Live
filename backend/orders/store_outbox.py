@@ -31,6 +31,17 @@ def run_job(kind: str, order_id: str, data: dict) -> None:
         tasks.refresh_order_summary(order_id)
     elif kind == "send_order_status_push":
         tasks.send_order_status_push(order_id, data.get("status", ""))
+    elif kind == "send_order_confirmation":
+        tasks.send_order_confirmation(order_id)
+    elif kind == "release_expired_reservation":
+        # Django queues this with countdown=15 minutes; Supabase gives the time it is due.
+        from django.utils.dateparse import parse_datetime
+
+        run_at = parse_datetime(data.get("run_at") or "")
+        if run_at:
+            tasks.release_expired_reservation.apply_async(args=[order_id], eta=run_at)
+        else:
+            tasks.release_expired_reservation.delay(order_id)
     else:
         raise ValueError(f"unknown outbox job {kind!r}")
 

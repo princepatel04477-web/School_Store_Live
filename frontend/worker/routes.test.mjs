@@ -20,7 +20,8 @@ let calls = [];
 globalThis.fetch = async (url, init = {}) => {
   calls.push({ url: String(url), init });
   if (String(url).startsWith(SB)) {
-    return new Response(JSON.stringify({ status: 200, body: { from: 'supabase' } }), { status: 200 });
+    const st = String(url).endsWith('/rpc/order_create') ? 201 : 200;
+    return new Response(JSON.stringify({ status: st, body: { from: 'supabase' } }), { status: 200 });
   }
   return new Response(JSON.stringify({ from: 'django' }), { status: 200, headers: { 'content-type': 'application/json' } });
 };
@@ -33,7 +34,7 @@ async function call(method, path, { auth, body, flags } = {}) {
   return { res, text: await res.text(), calls };
 }
 
-const ON = { sb_boss: 'on', sb_checkout: 'on' };
+const ON = { sb_boss: 'on', sb_checkout: 'on', sb_orders: 'on' };
 
 // Boss: dates and filters pass through; token forwarded; answered by Supabase.
 let r = await call('GET', `/api/panel/boss/kpis/?date_from=2026-11-01&city=${CITY}`, { auth: ES, flags: ON });
@@ -87,6 +88,41 @@ for (const [path, opts] of [
   r = await call('POST', path, opts);
   assert.ok(r.calls.every((c) => !c.url.startsWith(SB)), `should not reach Supabase: ${path}`);
 }
+
+// Orders: quote and create go to Supabase with the body as data; create also carries the header key.
+const ORDER_BODY = { idempotency_key: 'k1', student: ORDER, items: [{ variant: CITY, quantity: 1 }] };
+r = await call('POST', '/api/orders/quote/', { auth: ES, flags: ON, body: JSON.stringify(ORDER_BODY) });
+assert.equal(r.calls[0].url, `${SB}/rpc/order_quote`);
+assert.deepEqual(JSON.parse(r.calls[0].init.body), { data: ORDER_BODY });
+assert.equal(r.res.headers.get('x-served-by'), 'supabase');
+calls = [];
+{
+  const headers = { 'content-type': 'application/json; charset=utf-8', Authorization: ES, 'Idempotency-Key': 'hdr-1' };
+  const res = await worker.fetch(new Request('https://school-store.aqualite.workers.dev/api/orders/', {
+    method: 'POST', headers, body: JSON.stringify(ORDER_BODY) }), env(ON));
+  assert.equal(calls[0].url, `${SB}/rpc/order_create`);
+  assert.deepEqual(JSON.parse(calls[0].init.body), { data: ORDER_BODY, idempotency_key: 'hdr-1' });
+  assert.equal(res.headers.get('x-served-by'), 'supabase');
+}
+// Django token, switch off, query string, not JSON, a list body, another method -> Django
+for (const [method, path, opts] of [
+  ['POST', '/api/orders/', { auth: HS, flags: ON, body: JSON.stringify(ORDER_BODY) }],
+  ['POST', '/api/orders/', { auth: ES, flags: { sb_checkout: 'on' }, body: JSON.stringify(ORDER_BODY) }],
+  ['POST', '/api/orders/?x=1', { auth: ES, flags: ON, body: JSON.stringify(ORDER_BODY) }],
+  ['POST', '/api/orders/quote/', { auth: ES, flags: ON, body: '[1]' }],
+  ['POST', '/api/orders/quote/', { auth: ES, flags: ON, body: 'not json' }],
+  ['GET', '/api/orders/', { auth: ES, flags: ON }],
+]) {
+  r = await call(method, path, opts);
+  assert.ok(r.calls.every((c) => !c.url.startsWith(SB)), `should not reach Supabase: ${method} ${path}`);
+  assert.ok(r.calls.some((c) => c.url.startsWith(DJ)), `should reach Django: ${method} ${path}`);
+}
+// Not JSON content type -> Django
+calls = [];
+await worker.fetch(new Request('https://school-store.aqualite.workers.dev/api/orders/', {
+  method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', Authorization: ES }, body: 'a=1' }), env(ON));
+assert.ok(calls.every((c) => !c.url.startsWith(SB)) && calls.some((c) => c.url.startsWith(DJ)));
+
 // Supabase says "let Django answer" -> Django
 globalThis.fetch = async (url) => {
   calls.push({ url: String(url) });
@@ -94,6 +130,10 @@ globalThis.fetch = async (url) => {
   return new Response('{"from":"django"}', { status: 200 });
 };
 r = await call('POST', `/api/orders/${ORDER}/payment/`, { auth: ES, flags: ON });
+assert.ok(r.calls.some((c) => c.url.startsWith(SB)) && r.calls.some((c) => c.url.startsWith(DJ)));
+assert.equal(JSON.parse(r.text).from, 'django');
+
+r = await call('POST', '/api/orders/', { auth: ES, flags: ON, body: JSON.stringify(ORDER_BODY) });
 assert.ok(r.calls.some((c) => c.url.startsWith(SB)) && r.calls.some((c) => c.url.startsWith(DJ)));
 assert.equal(JSON.parse(r.text).from, 'django');
 
