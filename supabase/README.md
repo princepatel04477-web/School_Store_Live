@@ -57,3 +57,17 @@ The order text message, the summary refresh and the 15-minute hold release go th
 
 Apply after `store_checkout.sql`, then check with `parity_orders.py` on the test copy (49 scenarios plus
 15 that must go to Django). Switch off: set KV `sb_orders` to anything but `on`.
+
+## Phase 3d: staff order status changes
+
+`store_status.sql` copies `PUT|PATCH /api/orders/<id>/` and `POST /api/orders/bulk-status/`
+(OrderViewSet.update / bulk_status with orders/status.py: allowed moves, the paid-before-packing rule,
+stock back on cancel, audit entries) onto the same tables. The Worker sends them to
+`store_api.order_set_status` / `store_api.order_bulk_status` only for Supabase tokens and only when KV
+`sb_status` is `on`. Django still answers an order the caller cannot see (its 404), a teacher whose school
+does not match the order, an order with uploaded photos, and any status, note or id Django would read
+in an odd way (status 0). The summary refresh and the status push go through `store_pay.outbox`.
+The 15-minute hold release stays in Celery (it asks Razorpay first).
+
+Apply after `store_orders.sql`, then check with `parity_status.py` on the test copy (49 scenarios plus
+13 that must go to Django). Switch off: set KV `sb_status` to anything but `on`.

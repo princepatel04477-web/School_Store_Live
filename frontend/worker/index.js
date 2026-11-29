@@ -380,6 +380,68 @@ async function ordersToSupabase(request, env, url, bodyBytes) {
   }
 }
 
+// ---- Phase 3d: staff order status changes on Supabase ----
+//
+// PUT|PATCH /api/orders/<id>/ and POST /api/orders/bulk-status/ run as store_api.order_set_status /
+// order_bulk_status (supabase/store_status.sql) for callers holding a Supabase access token. Opt-in:
+// only when KV "sb_status" is "on". Only a JSON object body is sent. An order the caller cannot see,
+// one with uploaded photos, and any value Django would read oddly go to Django (status 0).
+const STATUS_ORDER_PATH = /^\/api\/orders\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/$/i;
+const STATUS_ANSWERS = new Set([200, 400, 403]);
+
+async function statusToSupabase(request, env, url, bodyBytes) {
+  if (url.search || !env.STORE_EDGE_SECRET) return null;
+  let fn;
+  let args;
+  const m = url.pathname.match(STATUS_ORDER_PATH);
+  if (m && (request.method === 'PUT' || request.method === 'PATCH')) {
+    fn = 'order_set_status';
+    args = { order_id: m[1].toLowerCase() };
+  } else if (url.pathname === '/api/orders/bulk-status/' && request.method === 'POST') {
+    fn = 'order_bulk_status';
+    args = {};
+  } else {
+    return null;
+  }
+  if (bearerAlg(request) !== 'ES256') return null;
+  if (!/^application\/json\s*(;|$)/i.test(request.headers.get('content-type') || '')) return null;
+  const [origin, switchValue] = await Promise.all([
+    env.CONFIG.get('sb_origin', { cacheTtl: 60 }),
+    env.CONFIG.get('sb_status', { cacheTtl: 60 }),
+  ]);
+  if (!origin || switchValue !== 'on') return null;
+  let data;
+  try {
+    data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bodyBytes || new Uint8Array()));
+  } catch (_) {
+    return null;
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  args.data = data;
+  try {
+    const res = await fetch(new URL(`/rpc/${fn}`, origin).toString(), {
+      method: 'POST',
+      headers: {
+        'x-store-edge': env.STORE_EDGE_SECRET,
+        Authorization: request.headers.get('Authorization'),
+        'content-type': 'application/json',
+        accept: 'application/json',
+      },
+      body: JSON.stringify(args),
+      signal: AbortSignal.timeout(SUPABASE_TIMEOUT_MS * 2),
+    });
+    if (res.status !== 200) return null;
+    const answer = await res.json();
+    if (!answer || !STATUS_ANSWERS.has(answer.status)) return null;
+    return attachCors(new Response(JSON.stringify(answer.body), {
+      status: answer.status,
+      headers: { 'content-type': 'application/json', 'x-served-by': 'supabase', 'cache-control': 'no-store' },
+    }), request);
+  } catch (_) {
+    return null;
+  }
+}
+
 // ---- Phase 4a: the boss dashboard reads from Supabase ----
 //
 // GET /api/panel/boss/{kpis,filters,charts/...}/ run as store_api.boss_* (supabase/store_boss.sql) for
@@ -512,6 +574,7 @@ export default {
     }
     if (url.pathname.startsWith('/api/orders/')) {
       const sb = (await ordersToSupabase(request, env, url, bodyBytes))
+        || (await statusToSupabase(request, env, url, bodyBytes))
         || (await checkoutToSupabase(request, env, url, bodyBytes));
       if (sb) return sb;
     }
