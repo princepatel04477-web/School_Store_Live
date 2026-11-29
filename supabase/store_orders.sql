@@ -10,7 +10,9 @@
 -- "let Django answer". Django keeps everything that is not the plain path:
 --   * any request DRF would reject while reading fields (missing / wrong type / unknown choice /
 --     no such student or variant / odd idempotency key): Django writes those error texts;
---   * any non-empty customisation_data (uploaded photos);
+--   * customisation with an uploaded photo (Django signs its links and processes the image), and
+--     customisation Django would read in an unusual way (several bad keys at once, a JSON-schema
+--     style schema, odd max_length or options);
 --   * a measurement (`fit`) whose values DRF would read in an unusual way (not a plain number,
 --     too long, an unknown source), or a sure camera shoulder reading before Django has copied
 --     FIT_USE_SHOULDER into store_pay.config;
@@ -300,7 +302,10 @@ BEGIN
       RETURN false;
     END IF;
     IF NOT store_pay._int_ok(it -> 'quantity', 1, 100) THEN RETURN false; END IF;
-    IF it ? 'customisation_data' AND it -> 'customisation_data' <> '{}'::jsonb THEN RETURN false; END IF;
+    IF it ? 'customisation_data' AND (jsonb_typeof(it -> 'customisation_data') <> 'object'
+                                      OR store_pay._has_upload_value(it -> 'customisation_data')) THEN
+      RETURN false;
+    END IF;
     IF NOT store_pay._fit_shape_ok(it -> 'fit') THEN RETURN false; END IF;
   END LOOP;
   IF p_create THEN
@@ -374,6 +379,129 @@ LANGUAGE sql IMMUTABLE AS $$
     WHEN jsonb_typeof(schema) = 'object' THEN store_pay._py_true(schema -> 'required')
     ELSE false END
 $$;
+
+-- ---- OrderCreateSerializer._validate_customisation (no uploaded photos: those stay on Django) ----
+
+-- A top-level value that is an uploaded photo key: Django signs its links and processes the image.
+CREATE OR REPLACE FUNCTION store_pay._has_upload_value(data jsonb) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
+  SELECT jsonb_typeof(data) = 'object' AND EXISTS (
+    SELECT 1 FROM jsonb_each(data) e WHERE jsonb_typeof(e.value) = 'string' AND e.value #>> '{}' LIKE 'customisations/%')
+$$;
+
+-- Python's repr() of a list of options, when it is simple enough to write here (else NULL).
+CREATE OR REPLACE FUNCTION store_pay._py_list_repr(v jsonb) RETURNS text LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE WHEN bool_and(
+           (jsonb_typeof(o) = 'string' AND (o #>> '{}') ~ '^[ -~]*$' AND (o #>> '{}') !~ '[''\\]')
+           OR (jsonb_typeof(o) = 'number' AND o::text ~ '^-?[0-9]+$'))
+         THEN '[' || coalesce(string_agg(CASE WHEN jsonb_typeof(o) = 'string' THEN '''' || (o #>> '{}') || ''''
+                                              ELSE o::text END, ', ' ORDER BY n), '') || ']' END
+  FROM jsonb_array_elements(v) WITH ORDINALITY t(o, n)
+$$;
+
+-- str(value) for a select value or option: text as it is, a whole number as digits; NULL otherwise.
+CREATE OR REPLACE FUNCTION store_pay._py_str(v jsonb) RETURNS text LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE WHEN jsonb_typeof(v) = 'string' THEN v #>> '{}'
+              WHEN jsonb_typeof(v) = 'number' AND v::text ~ '^-?[0-9]+$' THEN v::text END
+$$;
+
+-- NULL when the data passes, {"msg": ...} for Django's 400 text, {"django": true} to let Django answer.
+-- `data` is an object with no uploaded photo (checked by _order_input_ok).
+CREATE OR REPLACE FUNCTION store_pay._custom_check(schema jsonb, data jsonb) RETURNS jsonb
+LANGUAGE plpgsql IMMUTABLE AS $$
+DECLARE
+  fields jsonb;
+  bad text[];
+  msg text;
+  e record;
+  rule jsonb;
+  ftype jsonb;
+  maxlen jsonb;
+  opts jsonb;
+BEGIN
+  IF data = '{}'::jsonb THEN
+    IF store_pay._customisation_required(schema) THEN
+      RETURN '{"msg": "Required customisation is missing."}';
+    END IF;
+    RETURN NULL;
+  END IF;
+
+  -- keys and short text only (one bad key: Django's order of keys is not kept in jsonb)
+  bad := ARRAY(SELECT key FROM jsonb_each(data)
+               WHERE jsonb_typeof(value) = 'string'
+                 AND ((value #>> '{}') LIKE 'data:image%' OR length(value #>> '{}') > 2000));
+  IF cardinality(bad) > 1 THEN RETURN '{"django": true}'; END IF;
+  IF cardinality(bad) = 1 THEN
+    RETURN jsonb_build_object('msg', format(
+      'Field ''%s'' is too large or contains base64 image data. Upload image via object storage URL.', bad[1]));
+  END IF;
+
+  IF NOT store_pay._py_true(schema) THEN RETURN NULL; END IF;
+  IF jsonb_typeof(schema) = 'array' THEN
+    fields := schema;
+  ELSIF jsonb_typeof(schema) = 'object' AND jsonb_typeof(schema -> 'fields') = 'array' THEN
+    fields := schema -> 'fields';
+    IF NOT store_pay._py_true(fields) THEN RETURN NULL; END IF;  -- the wrapped list is empty
+  ELSE
+    RETURN '{"django": true}';  -- JSON-schema format: not used by the shop
+  END IF;
+
+  -- a field without a text key would crash or be read oddly in Django
+  IF EXISTS (SELECT 1 FROM jsonb_array_elements(fields) f
+             WHERE jsonb_typeof(f) = 'object' AND (f ? 'key' OR store_pay._py_true(f -> 'required'))
+               AND jsonb_typeof(f -> 'key') IS DISTINCT FROM 'string') THEN
+    RETURN '{"django": true}';
+  END IF;
+
+  SELECT string_agg(f ->> 'key', ', ' ORDER BY n) INTO msg
+  FROM jsonb_array_elements(fields) WITH ORDINALITY t(f, n)
+  WHERE jsonb_typeof(f) = 'object' AND store_pay._py_true(f -> 'required')
+    AND (NOT data ? (f ->> 'key') OR data -> (f ->> 'key') IN ('null', '""'));
+  IF msg IS NOT NULL THEN RETURN jsonb_build_object('msg', 'Missing required fields: ' || msg); END IF;
+
+  -- each value against its field (fields_by_key: the last field with that key)
+  bad := ARRAY[]::text[];
+  msg := NULL;
+  FOR e IN SELECT key, value FROM jsonb_each(data) LOOP
+    SELECT f INTO rule FROM jsonb_array_elements(fields) WITH ORDINALITY t(f, n)
+    WHERE jsonb_typeof(f) = 'object' AND f ->> 'key' = e.key ORDER BY n DESC LIMIT 1;
+    CONTINUE WHEN rule IS NULL;
+    ftype := coalesce(rule -> 'type', '"text"');
+    IF ftype = '"text"' THEN
+      IF jsonb_typeof(e.value) <> 'string' THEN
+        bad := bad || e.key; msg := format('Field ''%s'' must be text.', e.key);
+      ELSE
+        maxlen := coalesce(rule -> 'max_length', '200');
+        IF jsonb_typeof(maxlen) <> 'number' OR maxlen::text !~ '^-?[0-9]+$' THEN RETURN '{"django": true}'; END IF;
+        IF length(e.value #>> '{}') > maxlen::text::bigint THEN
+          bad := bad || e.key; msg := format('Field ''%s'' exceeds max length %s.', e.key, maxlen::text);
+        END IF;
+      END IF;
+    ELSIF ftype = '"select"' THEN
+      opts := coalesce(rule -> 'options', '[]');
+      IF store_pay._py_true(opts) THEN
+        IF jsonb_typeof(opts) <> 'array' OR store_pay._py_str(e.value) IS NULL
+           OR EXISTS (SELECT 1 FROM jsonb_array_elements(opts) o WHERE store_pay._py_str(o) IS NULL) THEN
+          RETURN '{"django": true}';
+        END IF;
+        IF NOT EXISTS (SELECT 1 FROM jsonb_array_elements(opts) o WHERE store_pay._py_str(o) = store_pay._py_str(e.value)) THEN
+          IF store_pay._py_list_repr(opts) IS NULL THEN RETURN '{"django": true}'; END IF;
+          bad := bad || e.key;
+          msg := format('Invalid option ''%s'' for ''%s''. Valid options: %s',
+                        store_pay._py_str(e.value), e.key, store_pay._py_list_repr(opts));
+        END IF;
+      END IF;
+    ELSIF ftype IN ('"image"', '"image_url"') THEN
+      IF jsonb_typeof(e.value) <> 'string' OR store_pay._strip(e.value #>> '{}') = '' THEN
+        bad := bad || e.key; msg := format('Field ''%s'' must be a valid image file key.', e.key);
+      ELSIF (e.value #>> '{}') NOT LIKE 'customisations/%' THEN
+        bad := bad || e.key; msg := format('Field ''%s'' must be an uploaded object storage key.', e.key);
+      END IF;
+    END IF;
+  END LOOP;
+  IF cardinality(bad) > 1 THEN RETURN '{"django": true}'; END IF;
+  IF cardinality(bad) = 1 THEN RETURN jsonb_build_object('msg', msg); END IF;
+  RETURN NULL;
+END $$;
 
 -- RazorpayGateway().is_usable(): keys, secret and webhook secret all present (DEBUG is off in production).
 CREATE OR REPLACE FUNCTION store_pay._razorpay_usable() RETURNS boolean LANGUAGE sql STABLE AS $$
@@ -509,11 +637,12 @@ BEGIN
   END LOOP;
 
   FOR it IN SELECT value FROM jsonb_array_elements(d -> 'items') LOOP
-    IF store_pay._customisation_required((SELECT p.customisation_schema FROM public.catalog_productvariant v
-                                          JOIN public.catalog_product p ON p.id = v.product_id
-                                          WHERE v.id = (it ->> 'variant')::uuid)) THEN
-      RETURN store_pay._ret(400, '{"customisation_data": "Required customisation is missing."}');
-    END IF;
+    fc := store_pay._custom_check((SELECT p.customisation_schema FROM public.catalog_productvariant v
+                                   JOIN public.catalog_product p ON p.id = v.product_id
+                                   WHERE v.id = (it ->> 'variant')::uuid),
+                                  coalesce(it -> 'customisation_data', '{}'::jsonb));
+    IF fc ? 'django' THEN RETURN store_pay._to_django(); END IF;
+    IF fc ? 'msg' THEN RETURN store_pay._ret(400, jsonb_build_object('customisation_data', fc ->> 'msg')); END IF;
   END LOOP;
 
   SELECT string_agg(x::text, ', ' ORDER BY x::text) INTO missing FROM unnest(v_ids) x
@@ -619,7 +748,7 @@ BEGIN
            coalesce((SELECT cp.selling_price FROM public.catalog_productcityprice cp
                      WHERE cp.city_id = city AND cp.active AND cp.product_id = p.id ORDER BY cp.id LIMIT 1),
                     p.selling_price),
-           p.cost_price, '{}'::jsonb,
+           p.cost_price, coalesce(e.value -> 'customisation_data', '{}'::jsonb),
            (lf.x #>> '{fit,h}')::numeric, (lf.x #>> '{fit,w}')::numeric, (lf.x #>> '{fit,s}')::numeric,
            (lf.x #>> '{fit,c}')::numeric, coalesce(lf.x #>> '{fit,source}', ''), coalesce(lf.x #>> '{fit,mv}', ''),
            coalesce((lf.x #>> '{fit,edited}')::boolean, false),

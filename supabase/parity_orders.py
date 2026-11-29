@@ -1,5 +1,6 @@
 """Compare Supabase's quote and place-order (supabase/store_orders.sql) with Django's OrderViewSet,
-including orders with a child's measurement (size suggestions from catalog/sizing.py).
+including orders with a child's measurement (size suggestions from catalog/sizing.py) and with
+customisation (text and select; uploaded photos stay on Django).
 
 Run inside a Django environment whose database has store_pay + store_checkout + store_orders (the test copy):
     python manage.py shell -c "exec(open('/tmp/parity_orders.py').read())"
@@ -45,6 +46,7 @@ class Rollback(Exception):
 
 def fixture(spec):
     tag = uuid.uuid4().hex[:6].upper()
+    names = {}
     india = india_stock_city()
     city = City.objects.create(name=f"Parity City {tag}", code=f"PC{tag}", state="Gujarat", active=True)
     other_city = City.objects.create(name=f"Parity Other {tag}", code=f"PO{tag}", state="Gujarat", active=True)
@@ -104,6 +106,26 @@ def fixture(spec):
         "inactive": variant(p_plain, "OFF", active=False), "nostock": variant(p_plain, "NOS", stock=None),
         "last1": variant(p_plain, "ONE", stock=1),
     }
+    schemas = {
+        "house": {"fields": [{"key": "house_badge", "type": "select", "label": "House Colour",
+                              "options": ["Red", "Blue", "Green", "Yellow"], "required": False}]},
+        "idcard": [{"key": "photo", "type": "image", "label": "Photo", "required": False},
+                   {"key": "name", "type": "text", "label": "Name", "required": True, "max_length": 10},
+                   {"key": "klass", "type": "text", "label": "Class", "required": True},
+                   {"key": "blood", "type": "select", "options": ["A+", "B+", "O+"], "required": True},
+                   {"key": "note", "label": "Note", "required": False}],
+        "numbers": [{"key": "copies", "type": "select", "options": [1, 2, 3]}],
+        "quoted": [{"key": "team", "type": "select", "options": ["O'Neil", "Kapoor"]}],
+        "dictreq": {"required": True, "fields": []},
+        "jsonschema": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]},
+        "nokey": [{"label": "Name", "required": True}],
+        "textlen": [{"key": "name", "type": "text", "max_length": "10"}],
+        "dupkey": [{"key": "name", "type": "select", "options": ["A"]}, {"key": "name", "type": "text", "max_length": 3}],
+    }
+    for key, schema in schemas.items():
+        cp = product(f"c-{key}", customisation_schema=schema)
+        v[f"c_{key}"] = variant(cp, f"C{key.upper()}")
+        names[str(cp.id)] = f"<product:{cp.name}>"
     p_sized = product("sized", price="600.00")
     chart = [("26", 100, 115, 20, (25, 28)), ("28", 115, 125, 26, (28, 31)), ("30", 122, 132, 30, (30, 33)),
              ("32", 135, 145, 36, (33, 36)), ("34", 145, 155, 42, None)]
@@ -124,7 +146,7 @@ def fixture(spec):
         order_number=f"ORD-PARITYDUP{tag}", idempotency_key=f"parity-dup-{tag}", placed_by=users["parent"],
         placed_by_role="PARENT", payer=users["parent"], parent=users["parent"], student=student, school=school,
         city=city, subtotal=Decimal("450.00"), total=Decimal("450.00"), payment_method="COD", delivery_details={})
-    names = {str(u.id): f"<user:{k}>" for k, u in users.items()}
+    names.update({str(u.id): f"<user:{k}>" for k, u in users.items()})
     names.update({str(student.id): "<student>", str(school.id): "<school>", str(other_school.id): "<other_school>",
                   str(city.id): "<city>", str(india.id): "<india>", str(dup.id): "<dup_order>", str(cat.id): "<category>"})
     names.update({str(x.id): f"<variant:{k}>" for k, x in v.items()})
@@ -404,6 +426,42 @@ for name, entry in FIT_CASES.items():
     kind = "quote" if name.startswith("fit: quote") else "create"
     CASES[name] = (spec, kind, who, body, extra)
 
+C = lambda key, data, qty=1: I(key, qty, customisation_data=data)  # noqa: E731
+CUSTOM_CASES = {
+    "custom: house colour": order(C("c_house", {"house_badge": "Red"})),
+    "custom: house colour not offered": order(C("c_house", {"house_badge": "Purple"})),
+    "custom: house colour left out": order(C("c_house", {})),
+    "custom: house colour, no data key": order(I("c_house")),
+    "custom: required name given": order(C("custom", {"name": "Asha"})),
+    "custom: ID card filled in": order(C("c_idcard", {"name": "Asha P", "klass": "5 A", "blood": "O+", "note": "x"})),
+    "custom: ID card missing fields": order(C("c_idcard", {"klass": "5 A"})),
+    "custom: ID card blank name": order(C("c_idcard", {"name": "", "klass": "5 A", "blood": None})),
+    "custom: ID card name too long": order(C("c_idcard", {"name": "Asha Patel X", "klass": "5 A", "blood": "A+"})),
+    "custom: ID card class as a number": order(C("c_idcard", {"name": "Asha", "klass": 5, "blood": "A+"})),
+    "custom: ID card bad blood group": order(C("c_idcard", {"name": "Asha", "klass": "5", "blood": "AB-"})),
+    "custom: photo not uploaded": order(C("c_idcard", {"name": "Asha", "klass": "5", "blood": "A+",
+                                                       "photo": "https://example.com/a.jpg"})),
+    "custom: photo blank": order(C("c_idcard", {"name": "Asha", "klass": "5", "blood": "A+", "photo": "  "})),
+    "custom: unknown key kept": order(C("c_idcard", {"name": "Asha", "klass": "5", "blood": "A+", "extra": [1, 2]})),
+    "custom: base64 photo": order(C("c_house", {"house_badge": "Red", "pic": "data:image/png;base64,AAAA"})),
+    "custom: very long value, no schema": order(C("plain", {"words": "w" * 2001})),
+    "custom: text on a plain product": order(C("plain", {"words": "hello", "n": 3})),
+    "custom: number options": order(C("c_numbers", {"copies": 2})),
+    "custom: number option not offered": order(C("c_numbers", {"copies": 5})),
+    "custom: number option as text": order(C("c_numbers", {"copies": "3"})),
+    "custom: option with a quote mark": order(C("c_quoted", {"team": "Kapoor"})),
+    "custom: wrapped empty list, data": order(C("c_dictreq", {"anything": "x"})),
+    "custom: wrapped empty list, no data": order(C("c_dictreq", {})),
+    "custom: same key twice in the schema": order(C("c_dupkey", {"name": "Long name"})),
+    "custom: second line wrong": order(C("c_house", {"house_badge": "Red"}), C("c_idcard", {"klass": "5"})),
+    "custom: wrong and not enough stock": order(C("c_house", {"house_badge": "Pink"}), I("last1", 2)),
+    "custom: with a measurement": order(C("c_house", {"house_badge": "Blue"}), I("s30", fit=F(128, 27))),
+    "custom: quote": quote(C("c_house", {"house_badge": "Green"})),
+    "custom: quote, wrong": quote(C("c_idcard", {"name": "Asha"})),
+}
+for name, body in CUSTOM_CASES.items():
+    CASES[name] = ({}, "quote" if name.startswith("custom: quote") else "create", "parent", body, {})
+
 # Supabase must hand these to Django (status 0).
 TO_DJANGO = {
     "fit: empty object": ({}, "create", "parent", order(I("s30", fit={})), {}),
@@ -423,7 +481,21 @@ TO_DJANGO = {
     "fit: fit is a list": ({}, "quote", "parent", quote(I("s30"), fit=[128, 27]), {}),
     "fit: sure reading, setting not copied": ({}, "create", "parent",
                                               order(I("s30", fit=F(123, 22, shoulder_cm=29, **SURE))), {"shoulder": None}),
-    "customisation sent": ({}, "create", "parent", order(I("custom", customisation_data={"name": "Asha"})), {}),
+    "custom: uploaded photo": ({}, "create", "parent", order(C("c_idcard", {"name": "Asha", "klass": "5", "blood": "A+",
+                                                                        "photo": "customisations/x/a.jpg"})), {}),
+    "custom: uploaded photo under another key": ({}, "quote", "parent", quote(C("c_house", {"house_badge": "Red",
+                                                                                       "img": "customisations/b.png"})), {}),
+    "custom: data is a list": ({}, "create", "parent", order(C("c_house", ["Red"])), {}),
+    "custom: data is null": ({}, "create", "parent", order(C("c_house", None)), {}),
+    "custom: data is empty text": ({}, "create", "parent", order(C("c_house", "")), {}),
+    "custom: JSON-schema style": ({}, "create", "parent", order(C("c_jsonschema", {"name": "Asha"})), {}),
+    "custom: field without a key": ({}, "create", "parent", order(C("c_nokey", {"name": "Asha"})), {}),
+    "custom: two values too long": ({}, "create", "parent", order(C("plain", {"a": "x" * 2001, "b": "y" * 2001})), {}),
+    "custom: two fields wrong": ({}, "create", "parent", order(C("c_idcard", {"name": "Asha Patel XY", "klass": 5,
+                                                                              "blood": "A+"})), {}),
+    "custom: select value true": ({}, "create", "parent", order(C("c_house", {"house_badge": True})), {}),
+    "custom: quoted option not offered": ({}, "create", "parent", order(C("c_quoted", {"team": "Singh"})), {}),
+    "custom: max length as text": ({}, "create", "parent", order(C("c_textlen", {"name": "Asha"})), {}),
     "quantity as text": ({}, "create", "parent", order(I("plain", "2")), {}),
     "quantity 0": ({}, "quote", "parent", quote(I("plain", 0)), {}),
     "quantity 101": ({}, "quote", "parent", quote(I("plain", 101)), {}),

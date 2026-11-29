@@ -251,15 +251,15 @@ END $$;
 CREATE OR REPLACE FUNCTION store_pay._customisation_display(data jsonb, schema jsonb) RETURNS jsonb
 LANGUAGE sql STABLE AS $$
   WITH fields AS (
-    SELECT f ->> 'key' AS key, coalesce(f ->> 'type', 'text') AS type
+    SELECT f ->> 'key' AS key, coalesce(f ->> 'type', 'text') AS type, n
     FROM jsonb_array_elements(CASE WHEN jsonb_typeof(schema) = 'array' THEN schema
                                    WHEN jsonb_typeof(schema) = 'object' AND jsonb_typeof(schema -> 'fields') = 'array'
                                      THEN schema -> 'fields'
-                                   ELSE '[]'::jsonb END) f
+                                   ELSE '[]'::jsonb END) WITH ORDINALITY t(f, n)
     WHERE jsonb_typeof(f) = 'object' AND f ? 'key'
   )
   SELECT coalesce(jsonb_object_agg(e.key, jsonb_build_object(
-           'type', coalesce((SELECT type FROM fields WHERE fields.key = e.key LIMIT 1),
+           'type', coalesce((SELECT type FROM fields WHERE fields.key = e.key ORDER BY n DESC LIMIT 1),  -- last wins
                             CASE WHEN e.key ~ '(photo|image|cover)' THEN 'image' ELSE 'text' END),
            'value', e.value)), '{}'::jsonb)
   FROM jsonb_each(CASE WHEN jsonb_typeof(data) = 'object' THEN data ELSE '{}'::jsonb END) e
