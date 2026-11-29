@@ -1,4 +1,5 @@
-"""Compare Supabase's quote and place-order (supabase/store_orders.sql) with Django's OrderViewSet.
+"""Compare Supabase's quote and place-order (supabase/store_orders.sql) with Django's OrderViewSet,
+including orders with a child's measurement (size suggestions from catalog/sizing.py).
 
 Run inside a Django environment whose database has store_pay + store_checkout + store_orders (the test copy):
     python manage.py shell -c "exec(open('/tmp/parity_orders.py').read())"
@@ -24,13 +25,13 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts import supabase_auth
 from accounts.models import User
-from catalog.models import Category, Product, ProductCityPrice, ProductVariant
+from catalog.models import Category, Product, ProductCityPrice, ProductVariant, SizeChartRow
 from inventory.models import StockBalance, StockMovement
 from inventory.services import india_stock_city
 from orders import tasks as order_tasks
 from orders.models import Order, OrderItem, OrderStatusEvent
 from orders.views import OrderViewSet
-from schools.models import City, Grade, School, Student
+from schools.models import City, Grade, School, Student, StudentMeasurement
 
 KEY_ID, KEY_SECRET, HOOK_SECRET = "rzp_test_parity", "parity-key-secret", "parity-hook-secret"
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -103,6 +104,22 @@ def fixture(spec):
         "inactive": variant(p_plain, "OFF", active=False), "nostock": variant(p_plain, "NOS", stock=None),
         "last1": variant(p_plain, "ONE", stock=1),
     }
+    p_sized = product("sized", price="600.00")
+    chart = [("26", 100, 115, 20, (25, 28)), ("28", 115, 125, 26, (28, 31)), ("30", 122, 132, 30, (30, 33)),
+             ("32", 135, 145, 36, (33, 36)), ("34", 145, 155, 42, None)]
+    for size, hmin, hmax, wmax, sh in chart:
+        sv = ProductVariant.objects.create(product=p_sized, size=size, sku=f"PAR-S{size}-{tag}", active=True)
+        StockBalance.objects.create(city=india, variant=sv, stock_quantity=10)
+        SizeChartRow.objects.create(variant=sv, height_cm_min=hmin, height_cm_max=hmax, weight_kg_min=10,
+                                    weight_kg_max=wmax, shoulder_cm_min=sh[0] if sh else None,
+                                    shoulder_cm_max=sh[1] if sh else None)
+        v[f"s{size}"] = sv
+    # an inactive size whose chart row must be ignored
+    off = ProductVariant.objects.create(product=p_sized, size="29", sku=f"PAR-S29-{tag}", active=False)
+    SizeChartRow.objects.create(variant=off, height_cm_min=126, height_cm_max=128, weight_kg_max=99)
+    if spec.get("measured"):
+        StudentMeasurement.objects.create(student=student, measured_by=users["parent"], measured_by_role="PARENT",
+                                          **spec["measured"])
     dup = Order.objects.create(
         order_number=f"ORD-PARITYDUP{tag}", idempotency_key=f"parity-dup-{tag}", placed_by=users["parent"],
         placed_by_role="PARENT", payer=users["parent"], parent=users["parent"], student=student, school=school,
@@ -111,7 +128,7 @@ def fixture(spec):
     names.update({str(student.id): "<student>", str(school.id): "<school>", str(other_school.id): "<other_school>",
                   str(city.id): "<city>", str(india.id): "<india>", str(dup.id): "<dup_order>", str(cat.id): "<category>"})
     names.update({str(x.id): f"<variant:{k}>" for k, x in v.items()})
-    for p in (p_plain, p_boy, p_girl, p_review, p_school, p_grades, p_from, p_to, p_custom):
+    for p in (p_plain, p_boy, p_girl, p_review, p_school, p_grades, p_from, p_to, p_custom, p_sized):
         names[str(p.id)] = f"<product:{p.name}>"
     names[tag] = "<tag>"  # the run's label inside names, codes and SKUs (after the ids)
     return {"users": users, "student": student, "v": v, "tag": tag, "names": names, "dup": dup}
@@ -164,7 +181,9 @@ def written(fx, before):
             "hold_minutes": round((o.hold_expires_at - o.created_at).total_seconds() / 60) if o.hold_expires_at else None,
             "items": sorted(norm(list(OrderItem.objects.filter(order=o).values(
                 "variant_id", "category_id", "quantity", "unit_price_snapshot", "unit_cost_snapshot",
-                "customisation_data", "fit_source", "chosen_size", "recommended_size", "fit_shoulder_edited")), names),
+                "customisation_data", "fit_source", "chosen_size", "recommended_size", "fit_shoulder_edited",
+                "fit_height_cm", "fit_weight_kg", "fit_shoulder_cm", "fit_shoulder_confidence", "fit_model_version",
+                "recommended_alt_size", "recommendation_status")), names),
                 key=json.dumps),
             "movements": sorted(norm(list(StockMovement.objects.filter(reference_order=o).values(
                 "variant_id", "city_id", "school_id", "quantity_change", "reason", "created_by_id")), names), key=json.dumps),
@@ -172,10 +191,13 @@ def written(fx, before):
         })
     stock = norm({str(k): q for k, q in StockBalance.objects.filter(variant_id__in=[x.id for x in fx["v"].values()])
                   .values_list("variant_id", "stock_quantity")}, names)
-    return {"orders": orders, "stock": stock}
+    measurements = norm(list(StudentMeasurement.objects.filter(student=fx["student"]).order_by("measured_at").values(
+        "height_cm", "weight_kg", "shoulder_cm", "shoulder_confidence", "source", "shoulder_edited",
+        "measured_by_id", "measured_by_role", "school_id", "city_id", "parent_id")), names)
+    return {"orders": orders, "stock": stock, "measurements": measurements}
 
 
-def run(spec, kind, as_user, data, engine, header=None, repeat=1, usable=True):
+def run(spec, kind, as_user, data, engine, header=None, repeat=1, usable=True, shoulder=False):
     out = {}
     try:
         with transaction.atomic():
@@ -188,7 +210,8 @@ def run(spec, kind, as_user, data, engine, header=None, repeat=1, usable=True):
             for _ in range(repeat):
                 if engine == "django":
                     with override_settings(RAZORPAY_KEY_ID=keys[0], RAZORPAY_KEY_SECRET=keys[1],
-                                           RAZORPAY_WEBHOOK_SECRET=keys[2], DEBUG=False), \
+                                           RAZORPAY_WEBHOOK_SECRET=keys[2], DEBUG=False,
+                                           FIT_USE_SHOULDER=bool(shoulder), FIT_SHOULDER_MIN_CONFIDENCE=0.6), \
                          mock.patch.object(order_tasks.send_order_confirmation, "delay",
                                            lambda oid: jobs.append(("send_order_confirmation", None))), \
                          mock.patch.object(order_tasks.refresh_order_summary, "delay",
@@ -214,6 +237,11 @@ def run(spec, kind, as_user, data, engine, header=None, repeat=1, usable=True):
                             cur.execute("delete from store_pay.config where key = %s", [k])
                             if val:
                                 cur.execute("insert into store_pay.config (key, value) values (%s, %s)", [k, val])
+                        cur.execute("delete from store_pay.config where key in ('fit_use_shoulder', "
+                                    "'fit_shoulder_min_confidence')")
+                        if shoulder is not None:  # None: Django has not copied the setting yet
+                            cur.execute("insert into store_pay.config (key, value) values ('fit_use_shoulder', %s), "
+                                        "('fit_shoulder_min_confidence', '0.6')", ["1" if shoulder else "0"])
                         cur.execute("select set_config('request.jwt.claims', %s, true)", [claims(user)])
                         if kind == "quote":
                             cur.execute("select store_pay.order_quote(%s::jsonb)", [json.dumps(body)])
@@ -312,10 +340,89 @@ CASES = {
     "create: boss": ({}, "create", "boss", order(I("plain")), {}),
 }
 
+F = lambda h, w, **kw: {"height_cm": h, "weight_kg": w, **kw}  # noqa: E731
+SURE = {"shoulder_confidence": 0.9}
+FIT_CASES = {
+    "fit: one size fits": order(I("s30", fit=F(128, 27))),
+    "fit: two sizes overlap": order(I("s30", fit=F(123, 22))),
+    "fit: on the edge of two sizes": order(I("s28", fit=F(125, 26))),
+    "fit: in the gap": order(I("s32", fit=F(133, 30))),
+    "fit: in the gap and heavy": order(I("s32", fit=F(133, 40))),
+    "fit: heavier than the size": order(I("s30", fit=F(128, 33))),
+    "fit: heavier than the biggest": order(I("s34", fit=F(150, 50))),
+    "fit: below the chart": order(I("s26", fit=F(90, 15))),
+    "fit: above the chart": order(I("s34", fit=F(170, 45))),
+    "fit: product without a chart": order(I("plain", fit=F(128.4, 27.25, source="MANUAL"))),
+    "fit: order-level fit, chart lines only": order(I("plain"), I("s30"), fit=F(128, 27)),
+    "fit: line fit beats the order fit": order(I("s30", fit=F(123, 22)), I("s28"), fit=F(128, 27)),
+    "fit: two lines, first one remembered": order(I("s28", fit=F(118, 21)), I("s30", fit=F(128, 27))),
+    "fit: null line fit": order(I("s30", fit=None), I("plain")),
+    "fit: text numbers rounded half up": order(I("s30", fit=F(" 130.25 ", "28.05"))),
+    "fit: shoulder narrows two to one": (order(I("s30", fit=F(123, 22, shoulder_cm=29, **SURE))), {"shoulder": True}),
+    "fit: shoulder setting off": (order(I("s30", fit=F(123, 22, shoulder_cm=29, **SURE))), {"shoulder": False}),
+    "fit: phone not sure enough": (order(I("s30", fit=F(123, 22, shoulder_cm=29, shoulder_confidence=0.45))),
+                                   {"shoulder": True}),
+    "fit: wide shoulder, next size up": (order(I("s30", fit=F(128, 27, shoulder_cm=34, **SURE))), {"shoulder": True}),
+    "fit: wide shoulder on the biggest": (order(I("s34", fit=F(150, 40, shoulder_cm=60, **SURE))), {"shoulder": True}),
+    "fit: confidence rounded": (order(I("s30", fit=F(128, 27, shoulder_cm=31.26, shoulder_confidence=0.66666))),
+                                {"shoulder": True}),
+    "fit: typed shoulder (no confidence)": order(I("s30", fit=F(128, 27, shoulder_cm=31))),
+    "fit: camera source, edited": order(I("s30", fit=F(128, 27, shoulder_cm=31, source="CAMERA", shoulder_edited=True,
+                                                      **SURE))),
+    "fit: edited but typed by hand": order(I("s30", fit=F(128, 27, shoulder_cm=31, shoulder_edited=True))),
+    "fit: estimate with model": order(I("s30", fit=F(128, 27, source="ESTIMATE", model_version=" pose-v2 "))),
+    "fit: blank source": order(I("s30", fit=F(128, 27, source=""))),
+    "fit: same as the newest measurement": (order(I("s30", fit=F(128, 27, source="MANUAL"))),
+                                            {"spec": {"measured": {"height_cm": Decimal("128.0"),
+                                                                   "weight_kg": Decimal("27.0"), "source": "MANUAL"}}}),
+    "fit: differs from the newest measurement": (order(I("s30", fit=F(128, 27))),
+                                                 {"spec": {"measured": {"height_cm": Decimal("127.0"),
+                                                                        "weight_kg": Decimal("27.0")}}}),
+    "fit: cash on delivery by a teacher": order(I("s30", fit=F(128, 27)), payment_method="COD"),
+    "fit: height too small": order(I("s30", fit=F(60, 27))),
+    "fit: weight too big": order(I("s30", fit=F(128, 130))),
+    "fit: shoulder out of range": order(I("s30", fit=F(128, 27, shoulder_cm=90))),
+    "fit: confidence over 1": order(I("s30", fit=F(128, 27, shoulder_cm=30, shoulder_confidence=1.5))),
+    "fit: confidence without shoulder": order(I("s30", fit=F(128, 27, shoulder_confidence=0.9))),
+    "fit: every number wrong": order(I("s30", fit=F(300, 1, shoulder_cm=5, shoulder_confidence=2))),
+    "fit: second line wrong": order(I("s30", fit=F(128, 27)), I("s28", fit=F(128, 200))),
+    "fit: order fit wrong": order(I("s30"), fit=F(40, 27)),
+    "fit: order and line wrong": order(I("s30", fit=F(40, 27)), fit=F(40, 27)),
+    "fit: wrong and pickup not offered": order(I("s30", fit=F(40, 27)), fulfillment_type="SCHOOL_PICKUP"),
+    "fit: wrong and another parent": (order(I("s30", fit=F(40, 27))), {"as": "other_parent"}),
+    "fit: wrong and online unavailable": (order(I("s30", fit=F(40, 27))), {"usable": False}),
+    "fit: quote with a fit": quote(I("s30", fit=F(128, 27))),
+    "fit: quote with a wrong fit": quote(I("s30", fit=F(128, 5))),
+    "fit: quote, sure reading, setting not copied": (quote(I("s30", fit=F(123, 22, shoulder_cm=29, **SURE))),
+                                                     {"shoulder": None}),
+}
+for name, entry in FIT_CASES.items():
+    body, extra = entry if isinstance(entry, tuple) else (entry, {})
+    extra = dict(extra)
+    spec = extra.pop("spec", {})
+    who = extra.pop("as", "teacher" if "teacher" in name else "parent")
+    kind = "quote" if name.startswith("fit: quote") else "create"
+    CASES[name] = (spec, kind, who, body, extra)
+
 # Supabase must hand these to Django (status 0).
 TO_DJANGO = {
-    "line with a measurement": ({}, "create", "parent", order(I("plain", fit={"height_cm": "130", "weight_kg": "28"})), {}),
-    "order with a measurement": ({}, "quote", "parent", quote(I("plain"), fit={"height_cm": "130", "weight_kg": "28"}), {}),
+    "fit: empty object": ({}, "create", "parent", order(I("s30", fit={})), {}),
+    "fit: no weight": ({}, "create", "parent", order(I("s30", fit={"height_cm": 128})), {}),
+    "fit: height not a number": ({}, "create", "parent", order(I("s30", fit=F("abc", 27))), {}),
+    "fit: height blank": ({}, "quote", "parent", quote(I("s30", fit=F("", 27))), {}),
+    "fit: height true": ({}, "create", "parent", order(I("s30", fit=F(True, 27))), {}),
+    "fit: height with exponent": ({}, "create", "parent", order(I("s30", fit=F("1.3e2", 27))), {}),
+    "fit: height too long": ({}, "create", "parent", order(I("s30", fit=F("128.0000000", 27))), {}),
+    "fit: confidence too long": ({}, "create", "parent", order(I("s30", fit=F(128, 27, shoulder_cm=30,
+                                                                               shoulder_confidence=0.12345678912))), {}),
+    "fit: blank shoulder": ({}, "create", "parent", order(I("s30", fit=F(128, 27, shoulder_cm=""))), {}),
+    "fit: unknown source": ({}, "create", "parent", order(I("s30", fit=F(128, 27, source="PHONE"))), {}),
+    "fit: null source": ({}, "create", "parent", order(I("s30", fit=F(128, 27, source=None))), {}),
+    "fit: edited as text": ({}, "create", "parent", order(I("s30", fit=F(128, 27, shoulder_edited="yes"))), {}),
+    "fit: model version too long": ({}, "create", "parent", order(I("s30", fit=F(128, 27, model_version="m" * 41))), {}),
+    "fit: fit is a list": ({}, "quote", "parent", quote(I("s30"), fit=[128, 27]), {}),
+    "fit: sure reading, setting not copied": ({}, "create", "parent",
+                                              order(I("s30", fit=F(123, 22, shoulder_cm=29, **SURE))), {"shoulder": None}),
     "customisation sent": ({}, "create", "parent", order(I("custom", customisation_data={"name": "Asha"})), {}),
     "quantity as text": ({}, "create", "parent", order(I("plain", "2")), {}),
     "quantity 0": ({}, "quote", "parent", quote(I("plain", 0)), {}),

@@ -71,6 +71,9 @@ class Command(BaseCommand):
             "razorpay_key_secret": getattr(settings, "RAZORPAY_KEY_SECRET", ""),
             # inventory.services.sales_stock_city: one India stock, or each city's own (supabase/store_orders.sql)
             "stock_scope": "india" if getattr(settings, "INDIA_STOCK", True) else "city",
+            # catalog.sizing.suggest: whether a sure camera shoulder reading refines the size
+            "fit_use_shoulder": "1" if getattr(settings, "FIT_USE_SHOULDER", False) else "0",
+            "fit_shoulder_min_confidence": str(getattr(settings, "FIT_SHOULDER_MIN_CONFIDENCE", 0.6)),
         }
         with connection.cursor() as cursor:
             cursor.execute("select to_regclass('store_pay.config') is not null")
