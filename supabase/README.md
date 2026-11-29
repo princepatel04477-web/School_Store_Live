@@ -94,3 +94,10 @@ export, tailor-sheet and student-import jobs: Celery builds those files on the s
 Apply after `store_boss.sql`, then check with `parity_panel.py` (84 scenarios) and
 `parity_panel_lists.py` (46, walking every page forward and back). Switch off: KV `sb_panel` to anything
 but `on`.
+
+## Phase 5a: everyday reads
+
+`store_parent.sql` answers what the phone asks for most: one order (`GET /api/orders/<id>/`), the order
+list (cursor pages), the children list (`GET /api/students/`, pages of 50, after linking a verified
+parent's roster children by phone, as Django does) and `GET /api/auth/me/`. The Worker sends them only
+for Supabase tokens and only when KV `sb_reads` is `on`. Check with `parity_parent.py` (56 scenarios).
