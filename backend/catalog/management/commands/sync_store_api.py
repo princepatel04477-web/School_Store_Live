@@ -65,14 +65,22 @@ class Command(BaseCommand):
         """
         from django.conf import settings
 
-        secret = getattr(settings, "RAZORPAY_WEBHOOK_SECRET", "")
+        values = {
+            "razorpay_webhook_secret": getattr(settings, "RAZORPAY_WEBHOOK_SECRET", ""),
+            "razorpay_key_id": getattr(settings, "RAZORPAY_KEY_ID", ""),
+            "razorpay_key_secret": getattr(settings, "RAZORPAY_KEY_SECRET", ""),
+        }
         with connection.cursor() as cursor:
             cursor.execute("select to_regclass('store_pay.config') is not null")
-            if not cursor.fetchone()[0] or not secret:
+            if not cursor.fetchone()[0]:
                 return
-            cursor.execute(
-                "insert into store_pay.config (key, value) values ('razorpay_webhook_secret', %s) "
-                "on conflict (key) do update set value = excluded.value",
-                [secret],
-            )
-        self.stdout.write("store_pay: Razorpay webhook secret in step.")
+            for key, value in values.items():
+                if value:
+                    cursor.execute(
+                        "insert into store_pay.config (key, value) values (%s, %s) "
+                        "on conflict (key) do update set value = excluded.value",
+                        [key, value],
+                    )
+                else:
+                    cursor.execute("delete from store_pay.config where key = %s", [key])
+        self.stdout.write("store_pay: Razorpay keys in step.")
