@@ -123,6 +123,36 @@ await worker.fetch(new Request('https://school-store.aqualite.workers.dev/api/or
   method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', Authorization: ES }, body: 'a=1' }), env(ON));
 assert.ok(calls.every((c) => !c.url.startsWith(SB)) && calls.some((c) => c.url.startsWith(DJ)));
 
+// Status changes: PATCH/PUT one order and bulk-status go to Supabase when sb_status is on.
+const ST_ON = { ...ON, sb_status: 'on' };
+for (const method of ['PATCH', 'PUT']) {
+  r = await call(method, `/api/orders/${ORDER.toUpperCase()}/`, { auth: ES, flags: ST_ON, body: JSON.stringify({ status: 'PACKED' }) });
+  assert.equal(r.calls[0].url, `${SB}/rpc/order_set_status`);
+  assert.deepEqual(JSON.parse(r.calls[0].init.body), { order_id: ORDER, data: { status: 'PACKED' } });
+  assert.equal(r.calls[0].init.headers.Authorization, ES);
+  assert.equal(r.res.headers.get('x-served-by'), 'supabase');
+}
+const BULK = { order_ids: [ORDER], status: 'CANCELLED', note: 'n' };
+r = await call('POST', '/api/orders/bulk-status/', { auth: ES, flags: ST_ON, body: JSON.stringify(BULK) });
+assert.equal(r.calls[0].url, `${SB}/rpc/order_bulk_status`);
+assert.deepEqual(JSON.parse(r.calls[0].init.body), { data: BULK });
+// Switch off, Django token, query string, list body, other methods/paths -> Django
+for (const [method, path, opts] of [
+  ['PATCH', `/api/orders/${ORDER}/`, { auth: ES, flags: ON, body: '{"status":"PACKED"}' }],
+  ['PATCH', `/api/orders/${ORDER}/`, { auth: HS, flags: ST_ON, body: '{"status":"PACKED"}' }],
+  ['PATCH', `/api/orders/${ORDER}/?x=1`, { auth: ES, flags: ST_ON, body: '{"status":"PACKED"}' }],
+  ['PATCH', `/api/orders/${ORDER}/`, { auth: ES, flags: ST_ON, body: '[1]' }],
+  ['POST', `/api/orders/${ORDER}/`, { auth: ES, flags: ST_ON, body: '{"status":"PACKED"}' }],
+  ['DELETE', `/api/orders/${ORDER}/`, { auth: ES, flags: ST_ON }],
+  ['PATCH', '/api/orders/not-a-uuid/', { auth: ES, flags: ST_ON, body: '{"status":"PACKED"}' }],
+  ['GET', '/api/orders/bulk-status/', { auth: ES, flags: ST_ON }],
+  ['POST', '/api/orders/bulk-status/', { auth: ES, flags: ST_ON, body: 'nope' }],
+]) {
+  r = await call(method, path, opts);
+  assert.ok(r.calls.every((c) => !c.url.startsWith(SB)), `should not reach Supabase: ${method} ${path}`);
+  assert.ok(r.calls.some((c) => c.url.startsWith(DJ)), `should reach Django: ${method} ${path}`);
+}
+
 // Supabase says "let Django answer" -> Django
 globalThis.fetch = async (url) => {
   calls.push({ url: String(url) });
