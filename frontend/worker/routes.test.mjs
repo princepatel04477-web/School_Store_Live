@@ -233,6 +233,29 @@ for (const path of [
 r = await call('POST', '/api/panel/students/', { auth: ES, flags: P_ON, body: '{}' });
 assert.ok(r.calls.every((c) => !c.url.startsWith(SB)));
 
+// Everyday reads when sb_reads is on.
+const R_ON = { ...ON, sb_reads: 'on' };
+r = await call('GET', `/api/orders/${ORDER}/`, { auth: ES, flags: R_ON });
+u = new URL(r.calls[0].url);
+assert.equal(u.pathname, '/rpc/order_get');
+assert.equal(u.searchParams.get('order_id'), ORDER);
+r = await call('GET', '/api/auth/me/', { auth: ES, flags: R_ON });
+assert.equal(new URL(r.calls[0].url).pathname, '/rpc/me');
+assert.equal(r.res.headers.get('x-served-by'), 'supabase');
+r = await call('GET', `/api/orders/?status=PLACED&student=${ORDER}&updated_since=2026-11-20T04:45:00Z`, { auth: ES, flags: R_ON });
+assert.equal(r.calls[0].url, `${SB}/rpc/order_list`);
+assert.deepEqual(JSON.parse(r.calls[0].init.body).filters, { status: 'PLACED', student: ORDER, updated_since: '2026-11-20T04:45:00Z' });
+r = await call('GET', '/api/students/?class_name=5&active=&q=%20asha', { auth: ES, flags: R_ON });
+assert.equal(r.calls[0].url, `${SB}/rpc/student_list`);
+assert.deepEqual(JSON.parse(r.calls[0].init.body).filters, { class: '5', search: 'asha', active: '' });
+for (const path of [`/api/orders/${ORDER}/?status=X`, '/api/orders/?updated_since=yesterday', '/api/orders/?ordering=x',
+                    '/api/students/?page=last', '/api/students/?school=ABC', '/api/auth/me/?x=1', `/api/orders/${ORDER}/items/`]) {
+  r = await call('GET', path, { auth: ES, flags: R_ON });
+  assert.ok(r.calls.every((c) => !c.url.startsWith(SB)), `should not reach Supabase: ${path}`);
+}
+r = await call('GET', `/api/orders/${ORDER}/`, { auth: ES, flags: ON });
+assert.ok(r.calls.every((c) => !c.url.startsWith(SB)));
+
 // Supabase says "let Django answer" -> Django
 globalThis.fetch = async (url) => {
   calls.push({ url: String(url) });

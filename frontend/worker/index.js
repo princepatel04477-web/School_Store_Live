@@ -653,6 +653,95 @@ async function panelListToSupabase(request, env, url) {
   }
 }
 
+// ---- Phase 5a: everyday reads on Supabase ----
+//
+// GET /api/orders/<id>/, GET /api/orders/, GET /api/students/ and GET /api/auth/me/ run as store_api.order_get /
+// order_list / student_list / me (supabase/store_parent.sql) for Supabase tokens when KV "sb_reads" is "on".
+// Known parameters only, each at most once; ids lower-case UUIDs; dates YYYY-MM-DD; anything else to Django.
+const ORDER_GET_PATH = /^\/api\/orders\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/$/;
+const ISO_DATETIME_TZ = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})$/;
+
+function readsCall(url) {
+  const p = url.searchParams;
+  const seen = new Set();
+  for (const key of p.keys()) {
+    if (seen.has(key)) return null;
+    seen.add(key);
+  }
+  const only = (keys) => [...p.keys()].every((k) => keys.includes(k));
+  const base = url.toString();
+  const m = url.pathname.match(ORDER_GET_PATH);
+  if (m) return url.search ? null : { fn: 'order_get', get: { order_id: m[1] } };
+  if (url.pathname === '/api/auth/me/') return url.search ? null : { fn: 'me', get: {} };
+  const cursor = p.get('cursor');
+  if (cursor !== null && !/^[A-Za-z0-9+/]+={0,2}$/.test(cursor)) return null;
+  const pageSize = p.get('page_size');
+  if (pageSize !== null && !/^[0-9]{1,9}$/.test(pageSize)) return null;
+  if (url.pathname === '/api/orders/') {
+    const keys = ['payment_attention', 'status', 'school', 'branch', 'city', 'student', 'date_from', 'date_to', 'updated_since'];
+    if (!only([...keys, 'cursor', 'page_size'])) return null;
+    const filters = {};
+    for (const k of keys) if (p.get(k)) filters[k] = p.get(k);
+    for (const k of ['school', 'branch', 'city', 'student']) if (filters[k] && !LOWER_UUID.test(filters[k])) return null;
+    for (const k of ['date_from', 'date_to']) if (filters[k] && !ISO_DATE.test(filters[k])) return null;
+    if (filters.updated_since && !ISO_DATETIME_TZ.test(filters.updated_since)) return null;
+    return { fn: 'order_list', body: { filters, base, cursor: cursor || '', page_size: pageSize || '' } };
+  }
+  if (url.pathname === '/api/students/') {
+    if (!only(['school', 'class_name', 'class', 'section', 'search', 'q', 'approval_status', 'pending', 'active',
+               'page', 'page_size'])) return null;
+    const filters = {};
+    const school = p.get('school') || '';
+    if (school && !LOWER_UUID.test(school)) return null;
+    if (school) filters.school = school;
+    const klass = p.get('class_name') || p.get('class') || '';
+    if (klass) filters.class = klass;
+    for (const k of ['section', 'approval_status', 'pending']) if (p.get(k)) filters[k] = p.get(k);
+    const search = (p.get('search') || p.get('q') || '').trim();
+    if (search) filters.search = search;
+    if (p.has('active')) filters.active = p.get('active');
+    const page = p.get('page') || '';
+    if (page && !/^[1-9][0-9]{0,5}$/.test(page)) return null;
+    return { fn: 'student_list', body: { filters, base, page, page_size: pageSize || '' } };
+  }
+  return null;
+}
+
+async function readsToSupabase(request, env, url) {
+  if (request.method !== 'GET' || !env.STORE_EDGE_SECRET) return null;
+  if (bearerAlg(request) !== 'ES256') return null;
+  const call = readsCall(url);
+  if (!call) return null;
+  const [origin, switchValue] = await Promise.all([
+    env.CONFIG.get('sb_origin', { cacheTtl: 60 }),
+    env.CONFIG.get('sb_reads', { cacheTtl: 60 }),
+  ]);
+  if (!origin || switchValue !== 'on') return null;
+  try {
+    const rpc = new URL(`/rpc/${call.fn}`, origin);
+    let init;
+    if (call.get) {
+      for (const [k, v] of Object.entries(call.get)) rpc.searchParams.set(k, v);
+      init = { headers: { 'x-store-edge': env.STORE_EDGE_SECRET, Authorization: request.headers.get('Authorization'),
+                          accept: 'application/json' } };
+    } else {
+      init = { method: 'POST', body: JSON.stringify(call.body),
+               headers: { 'x-store-edge': env.STORE_EDGE_SECRET, Authorization: request.headers.get('Authorization'),
+                          'content-type': 'application/json', accept: 'application/json' } };
+    }
+    const res = await fetch(rpc.toString(), { ...init, signal: AbortSignal.timeout(SUPABASE_TIMEOUT_MS * 2) });
+    if (res.status !== 200) return null;
+    const answer = await res.json();
+    if (!answer || ![200, 404].includes(answer.status)) return null;
+    return attachCors(new Response(JSON.stringify(answer.body), {
+      status: answer.status,
+      headers: { 'content-type': 'application/json', 'x-served-by': 'supabase', 'cache-control': 'no-store' },
+    }), request);
+  } catch (_) {
+    return null;
+  }
+}
+
 async function bossToSupabase(request, env, url) {
   if (request.method !== 'GET' || !env.STORE_EDGE_SECRET) return null;
   const fn = BOSS_PATHS[url.pathname];
@@ -755,6 +844,11 @@ export default {
     }
     if (url.pathname.startsWith('/api/panel/boss/')) {
       const sb = await bossToSupabase(request, env, url);
+      if (sb) return sb;
+    }
+    if (request.method === 'GET' && (url.pathname.startsWith('/api/orders/') || url.pathname === '/api/students/'
+                                     || url.pathname === '/api/auth/me/')) {
+      const sb = await readsToSupabase(request, env, url);
       if (sb) return sb;
     }
     if (PANEL_ROUTES[url.pathname]) {
