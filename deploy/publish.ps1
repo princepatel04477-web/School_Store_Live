@@ -3,7 +3,7 @@
 # 1. builds the React app (relative /api) and tells Django to serve it (single origin on :8000)
 # 2. (re)starts web + worker via run.ps1
 # 3. opens a Cloudflare quick tunnel to :8000 and registers its address with the Worker at PUBLIC_URL,
-#    so https://school-store.aqualite.workers.dev is answered by THIS server (header x-served-by: local).
+#    so https://school-store-live.colorbenz.workers.dev is answered by THIS server (header x-served-by: local).
 #    If this server or the tunnel is down the Worker serves the cloud copy instead, so the link never dies.
 # Needs deploy\public.env (PUBLIC_URL, REGISTER_SECRET). Restarts the tunnel automatically if it drops.
 # -LocalOnly: build + start the store on this machine (http://localhost:8000), no tunnel / permanent link.

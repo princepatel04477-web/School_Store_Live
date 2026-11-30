@@ -393,7 +393,7 @@ describe('Uniform Portal Frontend Tests', () => {
     const updateSpy = vi.spyOn(portalApi, 'updateProduct').mockResolvedValue(product as any);
     const photoSpy = vi.spyOn(portalApi, 'uploadProductPhoto').mockResolvedValue({
       ...product,
-      images: ['https://school-store.aqualite.workers.dev/media/products/prod-photo/a.webp'],
+      images: ['https://school-store-live.colorbenz.workers.dev/media/products/prod-photo/a.webp'],
     } as any);
 
     renderWithProviders(<UniformCatalogView />);
@@ -457,8 +457,8 @@ describe('Uniform Portal Frontend Tests', () => {
     // Like the real server: cursor pages, and a page number in the query is ignored.
     const spy = vi.spyOn(portalApi, 'products').mockImplementation(async (p: any) =>
       p.cursor !== 'cD01MA'
-        ? ({ results: Array.from({ length: 50 }, (_, i) => item(i + 1)), next: 'https://school-store.aqualite.workers.dev/api/products/?cursor=cD01MA&page_size=50', previous: null } as any)
-        : ({ results: [item(51), item(52)], next: null, previous: 'https://school-store.aqualite.workers.dev/api/products/?cursor=cj0x' } as any)
+        ? ({ results: Array.from({ length: 50 }, (_, i) => item(i + 1)), next: 'https://school-store-live.colorbenz.workers.dev/api/products/?cursor=cD01MA&page_size=50', previous: null } as any)
+        : ({ results: [item(51), item(52)], next: null, previous: 'https://school-store-live.colorbenz.workers.dev/api/products/?cursor=cj0x' } as any)
     );
 
     renderWithProviders(<UniformCatalogView />);

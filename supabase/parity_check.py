@@ -7,7 +7,7 @@ Two modes:
         parity_check.py rpc --django http://<store-server>:8000 --rpc http://127.0.0.1:8200 --secret-file edge.secret
 
   site  Ask the live site (Worker -> Supabase) and Django directly (after the switch):
-        parity_check.py site --django http://<store-server>:8000 --site https://school-store.aqualite.workers.dev
+        parity_check.py site --django http://<store-server>:8000 --site https://school-store-live.colorbenz.workers.dev
 
 The list of requests is built from Django's own answers: every school, state, city, branch list,
 class (by name and by id) and gender, plus search, category, product type and paging cases.
@@ -217,7 +217,7 @@ def main():
     ap.add_argument("--rpc")
     ap.add_argument("--secret-file")
     ap.add_argument("--site")
-    ap.add_argument("--origin", default="https://school-store.aqualite.workers.dev")
+    ap.add_argument("--origin", default="https://school-store-live.colorbenz.workers.dev")
     ap.add_argument("--city-price-cities", default="", help="comma-separated city ids that have city prices")
     a = ap.parse_args()
     secret = open(a.secret_file).read().strip() if a.secret_file else None

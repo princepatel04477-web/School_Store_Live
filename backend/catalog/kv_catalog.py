@@ -28,7 +28,7 @@ name and variants by SKU, so nothing is duplicated.
 
 from decimal import Decimal
 
-PHOTO_BASE = "https://school-store.aqualite.workers.dev/products/"
+PHOTO_BASE = "https://school-store-live.colorbenz.workers.dev/products/"
 KV_CODE = "CHAIN-KV"
 
 JUNIOR = (1, 5)

@@ -24,7 +24,7 @@ h1{font-size:28px;margin:0 0 8px}p{margin:0;color:#55695d}</style></head>
 // Only the Android app shell, local dev and our own Workers may read API replies cross-origin.
 // Anyone can create a *.workers.dev or *.trycloudflare.com site, so those suffixes are not trusted.
 const CORS_ORIGINS = new Set(['https://localhost', 'capacitor://localhost', 'http://localhost:5173']);
-const OWN_WORKER_ORIGIN = /^https:\/\/[a-z0-9-]+\.aqualite\.workers\.dev$/;
+const OWN_WORKER_ORIGIN = /^https:\/\/[a-z0-9-]+\.colorbenz\.workers\.dev$/;
 
 /** CORS headers for an allowed Origin, or null (then no CORS headers are added). */
 function getCorsHeaders(request) {

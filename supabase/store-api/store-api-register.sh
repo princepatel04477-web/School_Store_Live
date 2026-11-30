@@ -12,7 +12,7 @@ if [ "$origin" = "$last" ] && [ -n "$(find "$STATE/last" -mmin -60 2>/dev/null)"
 # The tunnel must answer before the Worker is pointed at it.
 code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 -H "x-store-edge: $(cat $D/edge.secret)" "$origin/rpc/grades")
 [ "$code" = 200 ] || { echo "tunnel $origin not answering yet ($code)"; exit 0; }
-res=$(curl -s --max-time 30 -X POST https://school-store.aqualite.workers.dev/__origin \
+res=$(curl -s --max-time 30 -X POST https://school-store-live.colorbenz.workers.dev/__origin \
   -H "x-register-secret: $(cat $D/register.secret)" -H 'content-type: application/json' \
   -d "{\"origin\":\"$origin\",\"target\":\"supabase\"}")
 case "$res" in

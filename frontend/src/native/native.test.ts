@@ -34,7 +34,7 @@ describe('native utilities', () => {
 
   it('getRemoteMediaPipePath prefixes relative path with remote CDN origin', () => {
     const p = getRemoteMediaPipePath('/mediapipe/wasm');
-    expect(p).toBe('https://school-store.aqualite.workers.dev/mediapipe/wasm');
+    expect(p).toBe('https://school-store-live.colorbenz.workers.dev/mediapipe/wasm');
   });
 
   it('toUrl correctly formats API URLs', () => {

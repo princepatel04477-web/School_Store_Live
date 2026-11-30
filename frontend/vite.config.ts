@@ -54,12 +54,12 @@ export default defineConfig(({ mode }) => ({
     allowedHosts: true,
     proxy: {
       '/api': {
-        target: process.env.VITE_API_PROXY_TARGET || 'https://school-store.aqualite.workers.dev',
+        target: process.env.VITE_API_PROXY_TARGET || 'https://school-store-live.colorbenz.workers.dev',
         changeOrigin: true,
       },
       // With the slash, so /mediapipe (the on-phone pose model) is not sent to Django.
       '/media/': {
-        target: process.env.VITE_API_PROXY_TARGET || 'https://school-store.aqualite.workers.dev',
+        target: process.env.VITE_API_PROXY_TARGET || 'https://school-store-live.colorbenz.workers.dev',
         changeOrigin: true,
       },
     },
@@ -69,11 +69,11 @@ export default defineConfig(({ mode }) => ({
     port: 4173,
     proxy: {
       '/api': {
-        target: process.env.VITE_API_PROXY_TARGET || 'https://school-store.aqualite.workers.dev',
+        target: process.env.VITE_API_PROXY_TARGET || 'https://school-store-live.colorbenz.workers.dev',
         changeOrigin: true,
       },
       '/media/': {
-        target: process.env.VITE_API_PROXY_TARGET || 'https://school-store.aqualite.workers.dev',
+        target: process.env.VITE_API_PROXY_TARGET || 'https://school-store-live.colorbenz.workers.dev',
         changeOrigin: true,
       },
     },

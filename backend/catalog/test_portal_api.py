@@ -164,7 +164,7 @@ class PortalCatalogApiTests(TestCase):
             self.assertGreater(len(self.product_surat.images), 0)
             first_url = self.product_surat.images[0]
             self.assertTrue(first_url.startswith(
-                f"https://school-store.aqualite.workers.dev/media/products/{self.product_surat.id}/"
+                f"https://school-store-live.colorbenz.workers.dev/media/products/{self.product_surat.id}/"
             ))
             self.assertTrue(first_url.endswith(".webp"))
 

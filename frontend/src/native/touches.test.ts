@@ -98,12 +98,12 @@ describe('Prompt 4: Native Touches', () => {
     it('shares school product list via @capacitor/share on native', async () => {
       vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
 
-      await shareSchoolProducts('DPS Surat', 'https://school-store.aqualite.workers.dev/shop');
+      await shareSchoolProducts('DPS Surat', 'https://school-store-live.colorbenz.workers.dev/shop');
 
       expect(Share.share).toHaveBeenCalledWith({
         title: 'DPS Surat Uniforms & Books List',
         text: expect.stringContaining('DPS Surat'),
-        url: 'https://school-store.aqualite.workers.dev/shop',
+        url: 'https://school-store-live.colorbenz.workers.dev/shop',
         dialogTitle: 'Share School List',
       });
     });
@@ -111,12 +111,12 @@ describe('Prompt 4: Native Touches', () => {
     it('shares order details with order number and total', async () => {
       vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
 
-      await shareOrderDetails('ORD-999', 2450, 'https://school-store.aqualite.workers.dev/parent/orders');
+      await shareOrderDetails('ORD-999', 2450, 'https://school-store-live.colorbenz.workers.dev/parent/orders');
 
       expect(Share.share).toHaveBeenCalledWith({
         title: 'School Store Order #ORD-999',
         text: expect.stringContaining('₹2450'),
-        url: 'https://school-store.aqualite.workers.dev/parent/orders',
+        url: 'https://school-store-live.colorbenz.workers.dev/parent/orders',
         dialogTitle: 'Share Order Details',
       });
     });
