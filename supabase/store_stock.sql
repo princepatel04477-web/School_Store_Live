@@ -452,7 +452,7 @@ BEGIN
   RETURN store_pay._ret(201, jsonb_build_object(
     'variant', v.id,
     'city', v_target_city_id,
-    'scope', v_scope,
+    'scope', 'city',
     'quantity_change', v_qty,
     'reason', v_reason,
     'reference_order', v_order_id

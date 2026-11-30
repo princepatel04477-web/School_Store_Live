@@ -262,7 +262,7 @@ def walk_read(engine, kind, who, params, target=None):
                 return val
 
             q = {k: fill(v) for k, v in params.items()}
-            pk = str(fx["balances"][target].id) if target else None
+            pk = str(fx["balances"][target].id) if target in fx["balances"] else target
             direction = "next"
             for _ in range(10):
                 st, body = call_read(engine, kind, user, q, pk)
