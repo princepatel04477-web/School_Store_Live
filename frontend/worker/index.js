@@ -826,6 +826,88 @@ async function adminToSupabase(request, env, url) {
   }
 }
 
+// ---- Phase 5c: admin catalogue writes on Supabase ----
+//
+// PATCH /api/{variants,products}/<id>/, DELETE /api/{variants,city-prices}/<id>/, POST /api/city-prices/
+// run as store_api.{variant_patch,product_patch,variant_delete,city_price_delete,city_price_upsert}
+// (supabase/store_writes.sql) for Supabase tokens when KV "sb_writes" is "on".
+const WRITES_ANSWERS = new Set([200, 201, 204, 400, 403]);
+const WRITES_ROUTES = {
+  'PATCH:variants:id': 'variant_patch',
+  'PATCH:products:id': 'product_patch',
+  'DELETE:variants:id': 'variant_delete',
+  'POST:city-prices': 'city_price_upsert',
+  'DELETE:city-prices:id': 'city_price_delete',
+};
+
+function writesUncertainError(request) {
+  return attachCors(new Response(JSON.stringify({ detail: 'The write could not be confirmed. Refresh before trying again.' }), {
+    status: 503,
+    headers: { 'content-type': 'application/json', 'x-served-by': 'supabase', 'cache-control': 'no-store' },
+  }), request);
+}
+
+async function writesToSupabase(request, env, url, bodyBytes) {
+  if (url.search || !env.STORE_EDGE_SECRET) return null;
+  const m = url.pathname.match(ADMIN_PATH);
+  if (!m) return null;
+  const fn = WRITES_ROUTES[`${request.method}:${m[1]}${m[2] ? ':id' : ''}`];
+  if (!fn || bearerAlg(request) !== 'ES256') return null;
+  const hasBody = request.method === 'PATCH' || request.method === 'POST';
+  if (hasBody && !/^application\/json\s*(;|$)/i.test(request.headers.get('content-type') || '')) return null;
+  const [origin, switchValue] = await Promise.all([
+    env.CONFIG.get('sb_origin', { cacheTtl: 60 }),
+    env.CONFIG.get('sb_writes', { cacheTtl: 60 }),
+  ]);
+  if (!origin || switchValue !== 'on') return null;
+  const args = {};
+  if (m[2]) args.id = m[2];
+  if (hasBody) {
+    let data;
+    try {
+      data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bodyBytes || new Uint8Array()));
+    } catch (_) {
+      return null;
+    }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+    args.data = data;
+  }
+  try {
+    const res = await fetch(new URL(`/rpc/${fn}`, origin).toString(), {
+      method: 'POST',
+      headers: {
+        'x-store-edge': env.STORE_EDGE_SECRET,
+        Authorization: request.headers.get('Authorization'),
+        'content-type': 'application/json',
+        accept: 'application/json',
+      },
+      body: JSON.stringify(args),
+      signal: AbortSignal.timeout(SUPABASE_TIMEOUT_MS * 2),
+    });
+    if (res.status === 401) {
+      // PostgREST rejected the JWT before executing the write.
+      const error = await res.json();
+      if (error?.code === 'PGRST301' || error?.code === 'PGRST303') return null;
+    }
+    if (res.status !== 200) return writesUncertainError(request);
+    const answer = await res.json();
+    if (answer && answer.status === 0) return null;
+    if (!answer || !WRITES_ANSWERS.has(answer.status)) return writesUncertainError(request);
+    if (answer.status === 204) {
+      return attachCors(new Response(null, {
+        status: 204,
+        headers: { 'x-served-by': 'supabase', 'cache-control': 'no-store' },
+      }), request);
+    }
+    return attachCors(new Response(JSON.stringify(answer.body), {
+      status: answer.status,
+      headers: { 'content-type': 'application/json', 'x-served-by': 'supabase', 'cache-control': 'no-store' },
+    }), request);
+  } catch (_) {
+    return writesUncertainError(request);
+  }
+}
+
 async function bossToSupabase(request, env, url) {
   if (request.method !== 'GET' || !env.STORE_EDGE_SECRET) return null;
   const fn = BOSS_PATHS[url.pathname];
@@ -960,6 +1042,10 @@ export default {
       const sb = (await ordersToSupabase(request, env, url, bodyBytes))
         || (await statusToSupabase(request, env, url, bodyBytes))
         || (await checkoutToSupabase(request, env, url, bodyBytes));
+      if (sb) return sb;
+    }
+    if (request.method !== 'GET' && ADMIN_PATH.test(url.pathname)) {
+      const sb = await writesToSupabase(request, env, url, bodyBytes);
       if (sb) return sb;
     }
 
