@@ -1,3 +1,4 @@
+import uuid
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from django.db import transaction
@@ -535,6 +536,95 @@ class StudentManualAddSerializer(serializers.Serializer):
             date_of_birth=validated_data.get("date_of_birth"),
             school=school,
             city_id=school.city_id,
+            parent=user,
+            approval_status=Student.ApprovalStatus.PENDING,
+            source=Student.Source.PARENT_MANUAL,
+        )
+
+
+QUICK_ADD_MAX_CHILDREN = 10
+
+
+class StudentQuickAddSerializer(serializers.Serializer):
+    """
+    Checkout "Skip": the parent does not pick a child from the school's list and
+    only types the name. School, class and gender come from what was chosen in
+    the shop, so the order is priced exactly as the bag was filled. The child is
+    saved PENDING (like a manual add) without a GR number; the School Admin can
+    approve it and fill the GR later. Typing the same name again for the same
+    school and class reuses that child instead of adding a copy.
+    """
+
+    school = serializers.PrimaryKeyRelatedField(
+        queryset=School.objects.select_related("city").all()
+    )
+    name = serializers.CharField(max_length=150)
+    # The shop sends its own class id, which is not always a Grade uuid: use it only when it is one.
+    grade = serializers.CharField(max_length=64, required=False, allow_blank=True, allow_null=True)
+    class_name = serializers.CharField(max_length=30, required=False, allow_blank=True)
+    gender = serializers.ChoiceField(choices=["boy", "girl", "MALE", "FEMALE"])
+    branch = serializers.PrimaryKeyRelatedField(
+        queryset=SchoolBranch.objects.all(), required=False, allow_null=True
+    )
+
+    def validate(self, attrs):
+        name = " ".join(attrs["name"].split())
+        if len(name) < 2:
+            raise ValidationError({"name": ["Please type your child's name."]})
+        attrs["name"] = name
+        attrs["gender"] = (
+            Student.Gender.FEMALE if attrs["gender"] in ("girl", "FEMALE") else Student.Gender.MALE
+        )
+        grade = None
+        raw_grade = (attrs.get("grade") or "").strip()
+        if raw_grade:
+            try:
+                grade = Grade.objects.filter(id=uuid.UUID(raw_grade)).first()
+            except ValueError:
+                grade = None
+        attrs["grade"] = grade
+        class_name = (attrs.get("class_name") or "").strip()
+        if grade is None and not class_name:
+            raise ValidationError({"class_name": ["Choose the class in the shop first."]})
+        if not class_name and grade is not None:
+            class_name = grade.name
+        attrs["class_name"] = normalize_class_name(class_name) or class_name
+        branch = attrs.get("branch")
+        if branch is not None and branch.school_id != attrs["school"].id:
+            attrs["branch"] = None
+        return attrs
+
+    def create(self, validated_data):
+        user = self.context["request"].user
+        school = validated_data["school"]
+        grade = validated_data.get("grade")
+        mine = Student.objects.filter(parent_id=user.id, school_id=school.id)
+        existing = (
+            mine.filter(name__iexact=validated_data["name"], class_name=validated_data["class_name"])
+            .order_by("created_at")
+            .first()
+        )
+        if existing is not None:
+            return existing
+        if Student.objects.filter(parent_id=user.id).count() >= QUICK_ADD_MAX_CHILDREN:
+            raise ValidationError(
+                {"name": ["Too many children on this account. Please contact the store."]}
+            )
+        branch = validated_data.get("branch")
+        for _ in range(5):
+            gr_number = "NO-GR-" + uuid.uuid4().hex[:8].upper()
+            if not Student.objects.filter(school_id=school.id, gr_number=gr_number).exists():
+                break
+        return Student.objects.create(
+            name=validated_data["name"],
+            gr_number=gr_number,
+            grade=grade,
+            class_name=validated_data["class_name"],
+            section="",
+            gender=validated_data["gender"],
+            school=school,
+            branch=branch,
+            city_id=(branch.city_id if branch is not None and getattr(branch, "city_id", None) else school.city_id),
             parent=user,
             approval_status=Student.ApprovalStatus.PENDING,
             source=Student.Source.PARENT_MANUAL,

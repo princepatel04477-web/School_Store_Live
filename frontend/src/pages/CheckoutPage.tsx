@@ -13,7 +13,7 @@ import { PaymentStatus } from '../components/PaymentStatus';
 import { useAuth } from '../auth';
 import { useLang } from '../i18n';
 import { classLabel } from '../i18n/labels';
-import { api, ApiError, orderApi, type Order, type ParentChild, type PaymentView, type OrderQuote } from '../api';
+import { api, ApiError, orderApi, parentChildren, type Order, type ParentChild, type PaymentView, type OrderQuote } from '../api';
 import { ParentSignInSheet } from '../components/parent/ParentSignInSheet';
 import { scrollPageTo } from '../motion/SmoothScroll';
 import { hasStoreHistory } from '../components/BackButton';
@@ -85,6 +85,9 @@ export function CheckoutPage() {
   const { user } = useAuth();
   const [signInOpen, setSignInOpen] = useState(false);
   const [child, setChild] = useState<ParentChild | null>(null);
+  // "Skip": the parent types the child's name instead of picking from the school list.
+  const [skipChild, setSkipChild] = useState(false);
+  const [savingChild, setSavingChild] = useState(false);
   const isParent = user?.role === 'PARENT';
 
   useEffect(() => {
@@ -98,7 +101,12 @@ export function CheckoutPage() {
 
   const handleChildChosen = (picked: ParentChild | null) => {
     setSignInOpen(false);
-    if (!picked) return;
+    if (!picked) {
+      // "Skip for now" in the sheet: let the parent type the name instead.
+      setSkipChild(true);
+      return;
+    }
+    setSkipChild(false);
     setMode('account');
     setChild(picked);
     setStudentName(picked.name);
@@ -128,7 +136,12 @@ export function CheckoutPage() {
     if (mode === 'account') {
       // Before sign-in there is no child to choose yet, so ask for the sign-in first.
       if (!isParent) errs.child = t('co.err.signIn');
-      else if (!child) errs.child = t('co.err.child');
+      else if (!child && skipChild) {
+        if (!studentName.trim()) errs.studentName = t('co.err.student');
+        if (!selection?.schoolId || !(selection.gradeId || selection.gradeName) || !selection.gender) {
+          errs.child = t('co.err.noShopChoice');
+        }
+      } else if (!child) errs.child = t('co.err.child');
       else if (wrongSchool) errs.child = t('co.err.otherSchool');
     } else {
       if (!/^\d{10}$/.test(parentMobile.trim())) errs.parentMobile = t('co.err.mobile');
@@ -137,6 +150,39 @@ export function CheckoutPage() {
     }
     setErrors(errs);
     return Object.keys(errs).length === 0;
+  };
+
+  // Skip: save the typed name as the parent's child, using the class, school and
+  // gender chosen in the shop, so the order is priced exactly as the bag was filled.
+  const saveTypedChild = async (): Promise<boolean> => {
+    if (!selection?.schoolId || !selection.gender) return false;
+    setSavingChild(true);
+    try {
+      const kid = await parentChildren.quickAdd({
+        school: selection.schoolId,
+        name: studentName.trim(),
+        // The shop's class id is sometimes its own ("cls-4"); only a real id is sent.
+        grade: /^[0-9a-f-]{36}$/i.test(selection.gradeId || '') ? selection.gradeId : null,
+        class_name: selection.gradeName || '',
+        gender: selection.gender,
+        branch: selection.branchId || null,
+      });
+      setChild(kid);
+      setStudentName(kid.name);
+      setStudentClass(classLabel(kid.grade_name || kid.class_name, t));
+      return true;
+    } catch {
+      setErrors({ child: t('co.err.saveChild') });
+      return false;
+    } finally {
+      setSavingChild(false);
+    }
+  };
+
+  const goToStep2 = async () => {
+    if (!validateStep1()) return;
+    if (mode === 'account' && !child && skipChild && !(await saveTypedChild())) return;
+    setActiveStep(2);
   };
 
   const validateStep2 = () => {
@@ -560,10 +606,57 @@ export function CheckoutPage() {
                           {t('nav.change')}
                         </button>
                       </div>
+                    ) : skipChild ? (
+                      <div className="checkout-skip-child">
+                        <div className="form-group">
+                          <label className="input-label" htmlFor="skip-child-name">{t('co.childName')}</label>
+                          <input
+                            id="skip-child-name"
+                            type="text"
+                            autoComplete="off"
+                            className={`input-control ${errors.studentName ? 'input-has-err' : ''}`}
+                            placeholder={t('co.childNamePlaceholder')}
+                            value={studentName}
+                            onChange={(e) => setStudentName(e.target.value)}
+                          />
+                          {errors.studentName && <span className="field-err">{errors.studentName}</span>}
+                        </div>
+                        {selection?.schoolName && (selection.gradeName || selection.gradeId) && (
+                          <p className="checkout-skip-lead">
+                            {t('co.skipLead', {
+                              cls: classLabel(selection.gradeName || '', t),
+                              school: selection.branchName || selection.schoolName,
+                            })}
+                          </p>
+                        )}
+                        <button
+                          type="button"
+                          className="psi-link"
+                          onClick={() => {
+                            setSkipChild(false);
+                            setSignInOpen(true);
+                          }}
+                        >
+                          {t('co.pickInstead')}
+                        </button>
+                      </div>
                     ) : (
-                      <button type="button" className="btn btn-primary" onClick={() => setSignInOpen(true)}>
-                        {t('co.chooseChild')}
-                      </button>
+                      <>
+                        <button type="button" className="btn btn-primary" onClick={() => setSignInOpen(true)}>
+                          {t('co.chooseChild')}
+                        </button>
+                        <button
+                          type="button"
+                          className="psi-link"
+                          onClick={() => {
+                            setStudentName('');
+                            setErrors({});
+                            setSkipChild(true);
+                          }}
+                        >
+                          {t('co.skipChild')}
+                        </button>
+                      </>
                     )}
 
                     {wrongSchool && (
@@ -669,9 +762,8 @@ export function CheckoutPage() {
                   <button
                     type="button"
                     className="btn btn-primary step-next-btn"
-                    onClick={() => {
-                      if (validateStep1()) setActiveStep(2);
-                    }}
+                    disabled={savingChild}
+                    onClick={() => void goToStep2()}
                   >
                     {t('co.next')}
                   </button>
