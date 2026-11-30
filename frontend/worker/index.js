@@ -826,6 +826,138 @@ async function adminToSupabase(request, env, url) {
   }
 }
 
+// ---- T2/T3: stock reads and writes on Supabase ----
+//
+// GET /api/stock-balances/[low/|<id>/] and GET /api/stock-movements/ run as store_api.stock_*
+// (supabase/store_stock.sql) for Supabase tokens when KV "sb_stock" is "on".
+// POST /api/stock-movements/[bulk-receipt/] run as store_api.stock_movement_{create,bulk_receipt}
+// when KV "sb_stock_writes" is "on"; status 0 falls back to Django, uncertain outcomes return 503.
+const STOCK_BAL_GET_PATH = /^\/api\/stock-balances\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/$/;
+const STOCK_WRITE_PATHS = {
+  '/api/stock-movements/': 'stock_movement_create',
+  '/api/stock-movements/bulk-receipt/': 'stock_movement_bulk_receipt',
+};
+
+function stockCall(url) {
+  const m = url.pathname.match(STOCK_BAL_GET_PATH);
+  if (m) return url.search ? null : { fn: 'stock_balance_get', get: { id: m[1] } };
+  const isBal = url.pathname === '/api/stock-balances/' || url.pathname === '/api/stock-balances/low/';
+  const isMov = url.pathname === '/api/stock-movements/';
+  if (!isBal && !isMov) return null;
+  const p = url.searchParams;
+  const seen = new Set();
+  for (const key of p.keys()) {
+    if (seen.has(key)) return null;
+    seen.add(key);
+  }
+  const allowed = isBal
+    ? ['city', 'variant', 'school', 'product', 'scope', 'cursor', 'page_size']
+    : ['variant', 'cursor', 'page_size'];
+  if (![...p.keys()].every((k) => allowed.includes(k))) return null;
+  const cursor = p.get('cursor');
+  if (cursor !== null && !/^[A-Za-z0-9+/]+={0,2}$/.test(cursor)) return null;
+  const pageSize = p.get('page_size');
+  if (pageSize !== null && !/^[0-9]{1,9}$/.test(pageSize)) return null;
+  const filters = {};
+  for (const k of allowed) {
+    if (k === 'cursor' || k === 'page_size') continue;
+    if (p.get(k)) filters[k] = p.get(k);
+  }
+  for (const k of ['city', 'variant', 'school', 'product']) {
+    if (filters[k] && !LOWER_UUID.test(filters[k])) return null;
+  }
+  const fn = url.pathname === '/api/stock-balances/low/'
+    ? 'stock_balance_low'
+    : (isBal ? 'stock_balance_list' : 'stock_movement_list');
+  return { fn, body: { filters, base: url.toString(), cursor: cursor || '', page_size: pageSize || '' } };
+}
+
+async function stockToSupabase(request, env, url) {
+  if (request.method !== 'GET' || !env.STORE_EDGE_SECRET) return null;
+  if (bearerAlg(request) !== 'ES256') return null;
+  const call = stockCall(url);
+  if (!call) return null;
+  const [origin, switchValue] = await Promise.all([
+    env.CONFIG.get('sb_origin', { cacheTtl: 60 }),
+    env.CONFIG.get('sb_stock', { cacheTtl: 60 }),
+  ]);
+  if (!origin || switchValue !== 'on') return null;
+  try {
+    const rpc = new URL(`/rpc/${call.fn}`, origin);
+    const headers = {
+      'x-store-edge': env.STORE_EDGE_SECRET,
+      Authorization: request.headers.get('Authorization'),
+      accept: 'application/json',
+    };
+    let init = { headers };
+    if (call.get) {
+      for (const [k, v] of Object.entries(call.get)) rpc.searchParams.set(k, v);
+    } else {
+      init = { method: 'POST', body: JSON.stringify(call.body), headers: { ...headers, 'content-type': 'application/json' } };
+    }
+    const res = await fetch(rpc.toString(), { ...init, signal: AbortSignal.timeout(SUPABASE_TIMEOUT_MS * 2) });
+    if (res.status !== 200) return null;
+    const answer = await res.json();
+    if (!answer || ![200, 403].includes(answer.status)) return null;
+    return attachCors(new Response(JSON.stringify(answer.body), {
+      status: answer.status,
+      headers: { 'content-type': 'application/json', 'x-served-by': 'supabase', 'cache-control': 'no-store' },
+    }), request);
+  } catch (_) {
+    return null;
+  }
+}
+
+async function stockWritesToSupabase(request, env, url, bodyBytes) {
+  if (request.method !== 'POST' || url.search || !env.STORE_EDGE_SECRET) return null;
+  const fn = STOCK_WRITE_PATHS[url.pathname];
+  if (!fn || bearerAlg(request) !== 'ES256') return null;
+  if (!/^application\/json\s*(;|$)/i.test(request.headers.get('content-type') || '')) return null;
+  const [origin, switchValue] = await Promise.all([
+    env.CONFIG.get('sb_origin', { cacheTtl: 60 }),
+    env.CONFIG.get('sb_stock_writes', { cacheTtl: 60 }),
+  ]);
+  if (!origin || switchValue !== 'on') return null;
+  let data;
+  try {
+    data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bodyBytes || new Uint8Array()));
+  } catch (_) {
+    return null;
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  try {
+    const res = await fetch(new URL(`/rpc/${fn}`, origin).toString(), {
+      method: 'POST',
+      headers: {
+        'x-store-edge': env.STORE_EDGE_SECRET,
+        Authorization: request.headers.get('Authorization'),
+        'content-type': 'application/json',
+        accept: 'application/json',
+      },
+      body: JSON.stringify({ data }),
+      signal: AbortSignal.timeout(SUPABASE_TIMEOUT_MS * 2),
+    });
+    if (res.status === 200) {
+      const answer = await res.json();
+      if (answer && answer.status === 0) return null;
+      if (answer && [201, 400, 403].includes(answer.status)) {
+        return attachCors(new Response(JSON.stringify(answer.body), {
+          status: answer.status,
+          headers: { 'content-type': 'application/json', 'x-served-by': 'supabase', 'cache-control': 'no-store' },
+        }), request);
+      }
+    }
+  } catch (_) {
+    // Fall through to controlled 503 so uncertain stock writes are never retried blindly on Django.
+  }
+  return attachCors(new Response(JSON.stringify({
+    detail: 'Stock update status uncertain. Please refresh and check stock before retrying.',
+  }), {
+    status: 503,
+    headers: { 'content-type': 'application/json', 'x-served-by': 'supabase', 'cache-control': 'no-store' },
+  }), request);
+}
+
 // ---- Phase 5c: admin catalogue writes on Supabase ----
 //
 // PATCH /api/{variants,products}/<id>/, DELETE /api/{variants,city-prices}/<id>/, POST /api/city-prices/
@@ -1016,6 +1148,10 @@ export default {
       const sb = await adminToSupabase(request, env, url);
       if (sb) return sb;
     }
+    if (request.method === 'GET' && (url.pathname.startsWith('/api/stock-balances/') || url.pathname === '/api/stock-movements/')) {
+      const sb = await stockToSupabase(request, env, url);
+      if (sb) return sb;
+    }
     if (request.method === 'GET' && (url.pathname.startsWith('/api/orders/') || url.pathname === '/api/students/'
                                      || url.pathname === '/api/auth/me/')) {
       const sb = await readsToSupabase(request, env, url);
@@ -1044,6 +1180,11 @@ export default {
         || (await checkoutToSupabase(request, env, url, bodyBytes));
       if (sb) return sb;
     }
+    if (request.method === 'POST' && url.pathname.startsWith('/api/stock-movements/')) {
+      const sb = await stockWritesToSupabase(request, env, url, bodyBytes);
+      if (sb) return sb;
+    }
+
     if (request.method !== 'GET' && ADMIN_PATH.test(url.pathname)) {
       const sb = await writesToSupabase(request, env, url, bodyBytes);
       if (sb) return sb;
