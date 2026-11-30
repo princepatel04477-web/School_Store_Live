@@ -109,3 +109,35 @@ page), variants (cursor by SKU) and city prices, as lists and single items, with
 Django's object checks. Writes stay on Django: they clear its caches and log price changes. The Worker
 sends them only for Supabase tokens and only when KV `sb_admin` is `on`. Check with `parity_admin.py`
 (64 scenarios; on a database without `store_api.photo_meta` it masks the thumbnails of real photos).
+
+## KV switches (rollback to Django)
+
+Every Supabase route in `frontend/worker/index.js` is gated by a Cloudflare KV key in the `CONFIG`
+namespace (`school-store-config`). Setting a key to `on` routes eligible requests to Supabase; any other
+value (such as `off`) sends all traffic for that area back to Django immediately (60s Worker cache TTL):
+
+```powershell
+npx wrangler kv key put --namespace-id <CONFIG_KV_ID> --remote <switch> off
+```
+
+| Switch | SQL file | What it covers |
+|---|---|---|
+| `sb_catalogue` | `store_api.sql` | Public catalogue (`schools`, `states`, `cities`, `branches`, `grades`, `products` page 1) |
+| `sb_payments` | `store_pay.sql` | Razorpay webhook and payment status |
+| `sb_checkout` | `store_checkout.sql` | Checkout payment, verify-payment, reconcile-payment, switch-to-cod |
+| `sb_orders` | `store_orders.sql` | Order quote and create (including fit, customisation, and uploaded photos) |
+| `sb_status` | `store_status.sql` | Staff order status updates and bulk-status |
+| `sb_boss` | `store_boss.sql` | Boss dashboard KPIs, charts, and filters |
+| `sb_panel` | `store_panel.sql` | Admin panel reads (dashboard, commission, filters, schools, daily sales, orders, payments, roster, teachers) |
+| `sb_reads` | `store_parent.sql` | Parent/staff order detail & list, children list, `GET /api/auth/me/` |
+| `sb_admin` | `store_admin.sql` | Admin catalogue reads (categories, products, variants, city-prices) |
+| `sb_writes` | `store_writes.sql` | Catalogue quick writes (`PATCH` active on variants/products, `DELETE` variant/city-price, `POST` city-price) |
+| `sb_stock` | `store_stock.sql` | Stock balance and stock movement reads (`/api/stock-balances/`, `/api/stock-movements/`) |
+| `sb_stock_writes` | `store_stock.sql` | Stock movement create and bulk-receipt (`POST /api/stock-movements/`, `bulk-receipt/`) |
+| `sb_schools` | `store_schools.sql` | Cities, schools, branches, and classes reads |
+| `sb_schools_writes` | `store_schools.sql` | Cities, schools, branches, and classes creates/updates/deletes |
+| `sb_students` | `store_students.sql` | Single child reads, measurements list/latest, and last-sizes |
+| `sb_students_writes` | `store_students.sql` | Student create/update/delete, claim, manual-add, measurements POST, approve, assign-parent |
+| `sb_catalog_edit` | `store_catalog_edit.sql` | Full product/variant/size-chart editing |
+| `sb_public_small` | `store_public_small.sql` | `public/measure-config/`, `public/app-version/`, `public/size-fit/`, `public/fit/estimate/`, `cart/validate/` |
+| `sb_accounts_light` | `store_accounts_light.sql` | `PATCH /api/auth/me/`, user list/retrieve, teacher activate/deactivate |
