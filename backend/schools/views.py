@@ -41,6 +41,7 @@ from .serializers import (
     StudentImportUploadSerializer,
     StudentManualAddSerializer,
     StudentMeasurementSerializer,
+    StudentQuickAddSerializer,
     StudentSerializer,
 )
 from .tasks import commit_student_import, validate_student_import
@@ -290,6 +291,7 @@ class StudentViewSet(ScopedQuerysetMixin, viewsets.ModelViewSet):
             if request.method not in ("GET", "HEAD", "OPTIONS") and self.action not in (
                 "claim",
                 "manual_add",
+                "quick_add",
                 "measurements",
             ):
                 raise PermissionDenied("Student details are view-only for parents. Contact your school to correct this.")
@@ -401,7 +403,7 @@ class StudentViewSet(ScopedQuerysetMixin, viewsets.ModelViewSet):
     # Permissions / throttles for the parent-facing actions
     # ------------------------------------------------------------------ #
     def get_permissions(self):
-        if self.action in ("claim", "manual_add"):
+        if self.action in ("claim", "manual_add", "quick_add"):
             return [IsParent()]
         if self.action in ("approve", "assign_parent"):
             return [IsSchoolAdmin()]
@@ -415,7 +417,7 @@ class StudentViewSet(ScopedQuerysetMixin, viewsets.ModelViewSet):
         if self.action == "claim":
             # Requirement 6: GR numbers cannot be brute-forced.
             return [StudentClaimUserThrottle(), StudentClaimIPThrottle()]
-        if self.action == "manual_add":
+        if self.action in ("manual_add", "quick_add"):
             return [StudentClaimUserThrottle(), StudentClaimIPThrottle()]
         return super().get_throttles()
 
@@ -440,6 +442,21 @@ class StudentViewSet(ScopedQuerysetMixin, viewsets.ModelViewSet):
     @action(detail=False, methods=["post"], url_path="manual-add")
     def manual_add(self, request):
         serializer = StudentManualAddSerializer(
+            data=request.data, context={"request": request}
+        )
+        serializer.is_valid(raise_exception=True)
+        student = serializer.save()
+        return Response(
+            StudentSerializer(student, context={"request": request}).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+    # ------------------------------------------------------------------ #
+    # Checkout "Skip": the parent types the child's name instead of picking
+    # ------------------------------------------------------------------ #
+    @action(detail=False, methods=["post"], url_path="quick-add")
+    def quick_add(self, request):
+        serializer = StudentQuickAddSerializer(
             data=request.data, context={"request": request}
         )
         serializer.is_valid(raise_exception=True)

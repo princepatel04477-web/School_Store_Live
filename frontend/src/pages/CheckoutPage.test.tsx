@@ -4,7 +4,7 @@ import { render, screen, fireEvent, act, waitFor, cleanup } from '@testing-libra
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CheckoutPage } from './CheckoutPage';
-import { orderApi, ApiError, type Order, type PaymentStartResponse, type PaymentReconcileResponse } from '../api';
+import { orderApi, parentChildren, ApiError, type Order, type PaymentStartResponse, type PaymentReconcileResponse } from '../api';
 import contract from '../test/fixtures/payment-contract.json';
 import * as placeOrderService from '../services/placeOrder';
 import * as paymentAdapter from '../services/paymentAdapter';
@@ -35,13 +35,15 @@ const mockChild = {
 
 let currentCart = [...mockCart];
 let currentChild: any = mockChild;
+const baseSelection = { schoolId: 'school-1', schoolName: 'DPS Surat', cityName: 'Surat' };
+let currentSelection: any = baseSelection;
 
 vi.mock('../store/storeState', () => ({
   useStoreState: () => ({
     cart: currentCart,
     subtotalPaise: currentCart.reduce((sum, item) => sum + item.pricePaise * item.quantity, 0),
     clearCart: vi.fn(),
-    selection: { schoolId: 'school-1', schoolName: 'DPS Surat', cityName: 'Surat' },
+    selection: currentSelection,
   }),
 }));
 
@@ -136,6 +138,7 @@ describe('CheckoutPage Razorpay Flow', () => {
     vi.clearAllMocks();
     currentCart = [...mockCart];
     currentChild = mockChild;
+    currentSelection = baseSelection;
   });
 
   afterEach(() => {
@@ -364,5 +367,53 @@ describe('CheckoutPage Razorpay Flow', () => {
     await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
     expect(submit.mock.calls[0][0].idempotency_key).not.toBe(submit.mock.calls[1][0].idempotency_key);
     expect(await screen.findByText(placed.order_number, { exact: false })).toBeDefined();
+  });
+});
+
+
+describe('CheckoutPage: skip picking the child', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    currentCart = [...mockCart];
+    currentSelection = { ...baseSelection, gradeId: 'cls-5', gradeName: 'Class 5', gender: 'boy', branchId: 'branch-1' };
+  });
+  afterEach(() => {
+    cleanup();
+    currentSelection = baseSelection;
+  });
+
+  it('saves the typed name with the shop class and moves on to delivery', async () => {
+    const quickAdd = vi.spyOn(parentChildren, 'quickAdd').mockResolvedValue({ ...mockChild, name: 'Diya Shah' } as any);
+    renderCheckout();
+    fireEvent.click(screen.getByText('Skip, just type my child’s name'));
+    fireEvent.click(screen.getByText('Next'));
+    expect(screen.getByText('Write your child’s name')).toBeDefined();
+    expect(quickAdd).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText('Child’s name'), { target: { value: 'Diya Shah' } });
+    fireEvent.click(screen.getByText('Next'));
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Delivery' })).toBeDefined();
+      expect(screen.getByLabelText('PIN code')).toBeDefined();
+    });
+    expect(quickAdd).toHaveBeenCalledWith({
+      school: 'school-1',
+      name: 'Diya Shah',
+      grade: null,
+      class_name: 'Class 5',
+      gender: 'boy',
+      branch: 'branch-1',
+    });
+  });
+
+  it('asks for the shop choice when the class or gender is missing', () => {
+    currentSelection = baseSelection;
+    const quickAdd = vi.spyOn(parentChildren, 'quickAdd');
+    renderCheckout();
+    fireEvent.click(screen.getByText('Skip, just type my child’s name'));
+    fireEvent.change(screen.getByLabelText('Child’s name'), { target: { value: 'Diya Shah' } });
+    fireEvent.click(screen.getByText('Next'));
+    expect(screen.getByText('Choose the school and class in the shop first')).toBeDefined();
+    expect(quickAdd).not.toHaveBeenCalled();
   });
 });

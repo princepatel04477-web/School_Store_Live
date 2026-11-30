@@ -249,6 +249,8 @@ export const parentChildren={
   list:()=>api<{results:ParentChild[]}>('/students/'),
   /** Fallback when the school's list has no phone for this parent: GR number + date of birth. */
   claim:(school:string,gr_number:string,date_of_birth:string)=>api<ParentChild>('/students/claim/',{method:'POST',body:JSON.stringify({school,gr_number,date_of_birth})}),
+  /** Checkout "Skip": save the typed name as the parent's child, class/school/gender from the shop choice. */
+  quickAdd:(body:{school:string;name:string;grade?:string|null;class_name?:string;gender:'boy'|'girl';branch?:string|null})=>api<ParentChild>('/students/quick-add/',{method:'POST',body:JSON.stringify(body)}),
   /** Every active school (public list) for the find-your-child form. */
   schools:()=>api<{id:string;name:string;code:string}[]>('/public/schools/'),
 };
