@@ -296,4 +296,108 @@ r = await call('POST', '/api/orders/', { auth: ES, flags: ON, body: JSON.stringi
 assert.ok(r.calls.some((c) => c.url.startsWith(SB)) && r.calls.some((c) => c.url.startsWith(DJ)));
 assert.equal(JSON.parse(r.text).from, 'django');
 
+// Admin catalogue writes when sb_writes is on.
+const W_ON = { ...ON, sb_writes: 'on' };
+globalThis.fetch = async (url, init = {}) => {
+  calls.push({ url: String(url), init });
+  if (String(url).startsWith(SB)) {
+    const p = new URL(String(url)).pathname;
+    const st = p.endsWith('_delete') ? 204 : p === '/rpc/city_price_upsert' ? 201 : 200;
+    return new Response(JSON.stringify({ status: st, body: st === 204 ? null : { from: 'supabase' } }), { status: 200 });
+  }
+  return new Response(JSON.stringify({ from: 'django' }), { status: 200, headers: { 'content-type': 'application/json' } });
+};
+
+r = await call('PATCH', `/api/variants/${ORDER}/`, { auth: ES, flags: W_ON, body: JSON.stringify({ active: true }) });
+assert.equal(r.calls[0].url, `${SB}/rpc/variant_patch`);
+assert.deepEqual(JSON.parse(r.calls[0].init.body), { id: ORDER, data: { active: true } });
+assert.equal(r.res.status, 200);
+assert.equal(r.res.headers.get('x-served-by'), 'supabase');
+
+r = await call('PATCH', `/api/products/${ORDER}/`, { auth: ES, flags: W_ON, body: JSON.stringify({ active: false }) });
+assert.equal(r.calls[0].url, `${SB}/rpc/product_patch`);
+assert.deepEqual(JSON.parse(r.calls[0].init.body), { id: ORDER, data: { active: false } });
+assert.equal(r.res.status, 200);
+
+r = await call('DELETE', `/api/variants/${ORDER}/`, { auth: ES, flags: W_ON });
+assert.equal(r.calls[0].url, `${SB}/rpc/variant_delete`);
+assert.deepEqual(JSON.parse(r.calls[0].init.body), { id: ORDER });
+assert.equal(r.res.status, 204);
+assert.equal(r.text, '');
+assert.equal(r.res.headers.get('x-served-by'), 'supabase');
+
+const CP_BODY = { product: ORDER, city: CITY, selling_price: '120.00' };
+r = await call('POST', '/api/city-prices/', { auth: ES, flags: W_ON, body: JSON.stringify(CP_BODY) });
+assert.equal(r.calls[0].url, `${SB}/rpc/city_price_upsert`);
+assert.deepEqual(JSON.parse(r.calls[0].init.body), { data: CP_BODY });
+assert.equal(r.res.status, 201);
+assert.equal(r.res.headers.get('x-served-by'), 'supabase');
+
+r = await call('DELETE', `/api/city-prices/${CITY}/`, { auth: ES, flags: W_ON });
+assert.equal(r.calls[0].url, `${SB}/rpc/city_price_delete`);
+assert.deepEqual(JSON.parse(r.calls[0].init.body), { id: CITY });
+assert.equal(r.res.status, 204);
+assert.equal(r.text, '');
+
+// Disabled switch, ineligible requests -> Django (preserving body)
+for (const [method, path, opts] of [
+  ['PATCH', `/api/variants/${ORDER}/`, { auth: ES, flags: ON, body: JSON.stringify({ active: true }) }],
+  ['PATCH', `/api/variants/${ORDER}/`, { auth: HS, flags: W_ON, body: JSON.stringify({ active: true }) }],
+  ['PATCH', `/api/variants/${ORDER}/?x=1`, { auth: ES, flags: W_ON, body: JSON.stringify({ active: true }) }],
+  ['PATCH', '/api/variants/AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE/', { auth: ES, flags: W_ON, body: JSON.stringify({ active: true }) }],
+  ['PATCH', '/api/variants/not-a-uuid/', { auth: ES, flags: W_ON, body: JSON.stringify({ active: true }) }],
+  ['PATCH', `/api/products/${ORDER}/`, { auth: ES, flags: W_ON, body: '[1]' }],
+  ['POST', '/api/city-prices/', { auth: ES, flags: W_ON, body: 'not json' }],
+  ['PUT', `/api/products/${ORDER}/`, { auth: ES, flags: W_ON, body: JSON.stringify({ active: true }) }],
+  ['PATCH', `/api/categories/${ORDER}/`, { auth: ES, flags: W_ON, body: JSON.stringify({ active: true }) }],
+]) {
+  r = await call(method, path, opts);
+  assert.ok(r.calls.every((c) => !c.url.startsWith(SB)), `should not reach Supabase: ${method} ${path}`);
+  assert.ok(r.calls.some((c) => c.url.startsWith(DJ)), `should reach Django: ${method} ${path}`);
+}
+{
+  calls = [];
+  const res = await worker.fetch(new Request(`https://school-store.aqualite.workers.dev/api/products/${ORDER}/`, {
+    method: 'PATCH', headers: { 'content-type': 'text/plain', Authorization: ES }, body: '{"active":true}',
+  }), env(W_ON));
+  assert.ok(calls.every((c) => !c.url.startsWith(SB)) && calls.some((c) => c.url.startsWith(DJ)));
+  assert.equal(res.status, 200);
+}
+
+// Allowed error statuses (400, 403) stay on Supabase; explicit status 0 falls back to Django;
+// timeout, non-200 PostgREST, or unexpected status return controlled 503 with no Django replay.
+for (const st of [400, 403]) {
+  globalThis.fetch = async (url, init = {}) => {
+    calls.push({ url: String(url), init });
+    if (String(url).startsWith(SB)) return new Response(JSON.stringify({ status: st, body: { detail: 'err' } }), { status: 200 });
+    return new Response('{"from":"django"}', { status: 200 });
+  };
+  r = await call('PATCH', `/api/variants/${ORDER}/`, { auth: ES, flags: W_ON, body: JSON.stringify({ active: true }) });
+  assert.equal(r.res.status, st);
+  assert.equal(r.res.headers.get('x-served-by'), 'supabase');
+}
+{
+  globalThis.fetch = async (url, init = {}) => {
+    calls.push({ url: String(url), init });
+    if (String(url).startsWith(SB)) return new Response(JSON.stringify({ status: 0, body: {} }), { status: 200 });
+    return new Response('{"from":"django"}', { status: 200 });
+  };
+  r = await call('POST', '/api/city-prices/', { auth: ES, flags: W_ON, body: JSON.stringify(CP_BODY) });
+  assert.ok(r.calls.some((c) => c.url.startsWith(SB)) && r.calls.some((c) => c.url.startsWith(DJ)));
+  assert.equal(JSON.parse(r.text).from, 'django');
+  const djCall = r.calls.find((c) => c.url.startsWith(DJ));
+  assert.equal(new TextDecoder().decode(djCall.init.body), JSON.stringify(CP_BODY));
+}
+for (const mockFetch of [
+  async (url, init = {}) => { calls.push({ url: String(url), init }); return String(url).startsWith(SB) ? new Response(JSON.stringify({ status: 404, body: {} }), { status: 200 }) : new Response('{"from":"django"}', { status: 200 }); },
+  async (url, init = {}) => { calls.push({ url: String(url), init }); return String(url).startsWith(SB) ? new Response('bad gateway', { status: 502 }) : new Response('{"from":"django"}', { status: 200 }); },
+  async (url, init = {}) => { calls.push({ url: String(url), init }); if (String(url).startsWith(SB)) throw new Error('timeout'); return new Response('{"from":"django"}', { status: 200 }); },
+]) {
+  globalThis.fetch = mockFetch;
+  r = await call('POST', '/api/city-prices/', { auth: ES, flags: W_ON, body: JSON.stringify(CP_BODY) });
+  assert.equal(r.res.status, 503);
+  assert.ok(r.calls.some((c) => c.url.startsWith(SB)));
+  assert.ok(r.calls.every((c) => !c.url.startsWith(DJ)), 'must not replay mutation to Django');
+}
+
 console.log('worker route checks: all passed');
