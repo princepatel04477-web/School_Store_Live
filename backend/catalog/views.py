@@ -175,7 +175,7 @@ class ProductViewSet(
 
             fitted.save(dest_path, format="WEBP", quality=84)
 
-        photo_url = f"https://school-store.aqualite.workers.dev/media/products/{product.id}/{filename}"
+        photo_url = f"https://school-store-live.colorbenz.workers.dev/media/products/{product.id}/{filename}"
         current_images = list(product.images or [])
         if photo_url in current_images:
             current_images.remove(photo_url)

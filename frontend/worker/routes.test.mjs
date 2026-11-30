@@ -30,7 +30,7 @@ async function call(method, path, { auth, body, flags } = {}) {
   calls = [];
   const headers = { 'content-type': 'application/json' };
   if (auth) headers.Authorization = auth;
-  const res = await worker.fetch(new Request(`https://school-store.aqualite.workers.dev${path}`, { method, headers, body }), env(flags));
+  const res = await worker.fetch(new Request(`https://school-store-live.colorbenz.workers.dev${path}`, { method, headers, body }), env(flags));
   return { res, text: await res.text(), calls };
 }
 
@@ -98,7 +98,7 @@ assert.equal(r.res.headers.get('x-served-by'), 'supabase');
 calls = [];
 {
   const headers = { 'content-type': 'application/json; charset=utf-8', Authorization: ES, 'Idempotency-Key': 'hdr-1' };
-  const res = await worker.fetch(new Request('https://school-store.aqualite.workers.dev/api/orders/', {
+  const res = await worker.fetch(new Request('https://school-store-live.colorbenz.workers.dev/api/orders/', {
     method: 'POST', headers, body: JSON.stringify(ORDER_BODY) }), env(ON));
   assert.equal(calls[0].url, `${SB}/rpc/order_create`);
   assert.deepEqual(JSON.parse(calls[0].init.body), { data: ORDER_BODY, idempotency_key: 'hdr-1' });
@@ -119,7 +119,7 @@ for (const [method, path, opts] of [
 }
 // Not JSON content type -> Django
 calls = [];
-await worker.fetch(new Request('https://school-store.aqualite.workers.dev/api/orders/', {
+await worker.fetch(new Request('https://school-store-live.colorbenz.workers.dev/api/orders/', {
   method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', Authorization: ES }, body: 'a=1' }), env(ON));
 assert.ok(calls.every((c) => !c.url.startsWith(SB)) && calls.some((c) => c.url.startsWith(DJ)));
 
@@ -448,7 +448,7 @@ for (const [method, path, opts] of [
 }
 {
   calls = [];
-  const res = await worker.fetch(new Request(`https://school-store.aqualite.workers.dev/api/products/${ORDER}/`, {
+  const res = await worker.fetch(new Request(`https://school-store-live.colorbenz.workers.dev/api/products/${ORDER}/`, {
     method: 'PATCH', headers: { 'content-type': 'text/plain', Authorization: ES }, body: '{"active":true}',
   }), env(W_ON));
   assert.ok(calls.every((c) => !c.url.startsWith(SB)) && calls.some((c) => c.url.startsWith(DJ)));
@@ -513,7 +513,7 @@ for (const mockFetch of [
   r = await call('GET', path);
   assert.equal(r.res.headers.get('x-served-by'), 'local');
   assert.deepEqual(JSON.parse(r.text), {
-    next: 'https://school-store.aqualite.workers.dev' + path,
+    next: 'https://school-store-live.colorbenz.workers.dev' + path,
     previous: null,
     results: [{ id: ORDER }],
   });

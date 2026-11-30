@@ -96,7 +96,7 @@ export function OrdersTab() {
                         shareOrderDetails(
                           o.order_number,
                           o.total,
-                          `https://school-store.aqualite.workers.dev/parent/orders`
+                          `https://school-store-live.colorbenz.workers.dev/parent/orders`
                         )
                       }
                       aria-label="Share order details"

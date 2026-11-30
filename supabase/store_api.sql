@@ -174,7 +174,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
 $$;
 
 -- GET /api/public/cities/<city_id>/branches/[?search=][&school=]
--- media_base: the site origin, e.g. https://school-store.aqualite.workers.dev (for branch photos)
+-- media_base: the site origin, e.g. https://school-store-live.colorbenz.workers.dev (for branch photos)
 CREATE OR REPLACE FUNCTION store_api.city_branches(city_id uuid, search text DEFAULT NULL, school uuid DEFAULT NULL, media_base text DEFAULT '')
 RETURNS json
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$

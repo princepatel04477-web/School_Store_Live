@@ -13,7 +13,7 @@ its historical models; it does not rely on the models' save() side effects.
 
 from decimal import Decimal
 
-PHOTO_BASE = "https://school-store.aqualite.workers.dev/products/"
+PHOTO_BASE = "https://school-store-live.colorbenz.workers.dev/products/"
 
 # Items already in the store: (school code or None for general items, name) -> photo
 EXISTING_PHOTOS = {

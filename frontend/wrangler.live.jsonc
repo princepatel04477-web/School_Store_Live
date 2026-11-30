@@ -1,5 +1,5 @@
 // The second Worker, built from this repo (School_Store_Live): same Supabase, same KV switches,
-// same Showcase binding as "school-store", at school-store-live.aqualite.workers.dev.
+// same Showcase binding as "school-store", at school-store-live.colorbenz.workers.dev.
 // Cloudflare Workers Builds deploys it from the `live` branch: root `frontend`, build `npm ci && npm run build`,
 // deploy `npx wrangler deploy -c wrangler.live.jsonc`.
 {
