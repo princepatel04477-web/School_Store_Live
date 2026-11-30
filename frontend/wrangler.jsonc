@@ -12,5 +12,11 @@
   "kv_namespaces": [{ "binding": "CONFIG", "id": "566ceb75e73540df8aa002cfed256fdc" }],
   "services": [
     { "binding": "SHOWCASE", "service": "schoolstore-showcase" }
-  ]
+  ],
+  "observability": {
+    "logs": {
+      "enabled": false,
+      "invocation_logs": true
+    }
+  }
 }
