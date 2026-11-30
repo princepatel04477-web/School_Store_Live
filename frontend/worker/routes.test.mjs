@@ -502,4 +502,21 @@ for (const mockFetch of [
   assert.ok(r.calls.every((c) => !c.url.startsWith(DJ)), 'must not replay mutation to Django');
 }
 
+// Django cursor links must keep callers on the public storefront.
+{
+  const path = '/api/public/products/?school=example&cursor=abc';
+  globalThis.fetch = async () => Response.json({
+    next: DJ + path,
+    previous: null,
+    results: [{ id: ORDER }],
+  });
+  r = await call('GET', path);
+  assert.equal(r.res.headers.get('x-served-by'), 'local');
+  assert.deepEqual(JSON.parse(r.text), {
+    next: 'https://school-store.aqualite.workers.dev' + path,
+    previous: null,
+    results: [{ id: ORDER }],
+  });
+}
+
 console.log('worker route checks: all passed');

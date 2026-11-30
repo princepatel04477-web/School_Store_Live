@@ -163,6 +163,25 @@ function catalogueCall(url) {
   return null;
 }
 
+async function publicProductPage(response, url) {
+  try {
+    const page = await response.clone().json();
+    if (!Array.isArray(page?.results)) return response;
+    for (const key of ['next', 'previous']) {
+      if (!page[key]) continue;
+      const link = new URL(page[key], url);
+      if (link.pathname === url.pathname) {
+        page[key] = new URL(url.pathname + link.search, url.origin).href;
+      }
+    }
+    const headers = new Headers(response.headers);
+    for (const key of ['content-length', 'content-encoding', 'etag']) headers.delete(key);
+    return new Response(JSON.stringify(page), { status: response.status, headers });
+  } catch (_) {
+    return response;
+  }
+}
+
 /** DRF CursorPagination link for the page after `afterId` (same as Django's own next link). */
 function nextPageLink(url, afterId) {
   const next = new URL(url.toString());
@@ -1226,7 +1245,10 @@ export default {
         init.body = bodyBytes;
       }
       const upstreamUrl = new URL(url.pathname + url.search, origin);
-      const res = await fetch(upstreamUrl.toString(), init);
+      let res = await fetch(upstreamUrl.toString(), init);
+      if (request.method === 'GET' && url.pathname === '/api/public/products/' && res.ok) {
+        res = await publicProductPage(res, url);
+      }
 
       // Keep live sign-in, orders and payments on the same backend.
       // Preserve structured application errors when Django is reachable.
