@@ -282,6 +282,63 @@ for (const path of ['/api/products/?cursor=x&page=2', '/api/categories/?cursor=a
 r = await call('POST', '/api/products/', { auth: ES, flags: A_ON, body: '{}' });
 assert.ok(r.calls.every((c) => !c.url.startsWith(SB)));
 
+// Stock reads (sb_stock) and writes (sb_stock_writes).
+const STK_ON = { ...ON, sb_stock: 'on', sb_stock_writes: 'on' };
+r = await call('GET', `/api/stock-balances/?city=${CITY}&scope=city&cursor=cD0x&page_size=200`, { auth: ES, flags: STK_ON });
+assert.equal(r.calls[0].url, `${SB}/rpc/stock_balance_list`);
+assert.deepEqual(JSON.parse(r.calls[0].init.body).filters, { city: CITY, scope: 'city' });
+assert.equal(r.res.headers.get('x-served-by'), 'supabase');
+
+r = await call('GET', `/api/stock-balances/low/?school=${ORDER}`, { auth: ES, flags: STK_ON });
+assert.equal(r.calls[0].url, `${SB}/rpc/stock_balance_low`);
+assert.deepEqual(JSON.parse(r.calls[0].init.body).filters, { school: ORDER });
+
+r = await call('GET', `/api/stock-balances/${ORDER}/`, { auth: ES, flags: STK_ON });
+u = new URL(r.calls[0].url);
+assert.equal(u.pathname, '/rpc/stock_balance_get');
+assert.equal(u.searchParams.get('id'), ORDER);
+
+r = await call('GET', `/api/stock-movements/?variant=${CITY}`, { auth: ES, flags: STK_ON });
+assert.equal(r.calls[0].url, `${SB}/rpc/stock_movement_list`);
+assert.deepEqual(JSON.parse(r.calls[0].init.body).filters, { variant: CITY });
+
+for (const path of [
+  '/api/stock-balances/?city=ABC',
+  '/api/stock-balances/?cursor=%%%',
+  `/api/stock-balances/${ORDER}/?scope=india`,
+  '/api/stock-balances/not-a-uuid/',
+  `/api/stock-movements/${ORDER}/`,
+  '/api/stock-movements/?city=' + CITY,
+]) {
+  r = await call('GET', path, { auth: ES, flags: STK_ON });
+  assert.ok(r.calls.every((c) => !c.url.startsWith(SB)), `should not reach Supabase: ${path}`);
+}
+r = await call('GET', '/api/stock-balances/', { auth: ES, flags: ON });
+assert.ok(r.calls.every((c) => !c.url.startsWith(SB)));
+
+const STK_MOV = { variant: CITY, city: ORDER, quantity_change: 5, reason: 'RESTOCK' };
+r = await call('POST', '/api/stock-movements/', { auth: ES, flags: STK_ON, body: JSON.stringify(STK_MOV) });
+assert.equal(r.calls[0].url, `${SB}/rpc/stock_movement_create`);
+assert.deepEqual(JSON.parse(r.calls[0].init.body), { data: STK_MOV });
+assert.equal(r.res.headers.get('x-served-by'), 'supabase');
+
+const STK_BULK = { variants: [CITY, ORDER], quantity_per_size: 10 };
+r = await call('POST', '/api/stock-movements/bulk-receipt/', { auth: ES, flags: STK_ON, body: JSON.stringify(STK_BULK) });
+assert.equal(r.calls[0].url, `${SB}/rpc/stock_movement_bulk_receipt`);
+assert.deepEqual(JSON.parse(r.calls[0].init.body), { data: STK_BULK });
+
+for (const [method, path, opts] of [
+  ['POST', '/api/stock-movements/', { auth: ES, flags: { sb_stock: 'on' }, body: JSON.stringify(STK_MOV) }],
+  ['POST', '/api/stock-movements/', { auth: HS, flags: STK_ON, body: JSON.stringify(STK_MOV) }],
+  ['POST', '/api/stock-movements/?x=1', { auth: ES, flags: STK_ON, body: JSON.stringify(STK_MOV) }],
+  ['POST', '/api/stock-movements/', { auth: ES, flags: STK_ON, body: '[1]' }],
+  ['POST', '/api/stock-movements/bulk-receipt/', { auth: ES, flags: STK_ON, body: 'bad' }],
+]) {
+  r = await call(method, path, opts);
+  assert.ok(r.calls.every((c) => !c.url.startsWith(SB)), `should not reach Supabase: ${method} ${path}`);
+  assert.ok(r.calls.some((c) => c.url.startsWith(DJ)), `should reach Django: ${method} ${path}`);
+}
+
 // Supabase says "let Django answer" -> Django
 globalThis.fetch = async (url) => {
   calls.push({ url: String(url) });
@@ -295,6 +352,40 @@ assert.equal(JSON.parse(r.text).from, 'django');
 r = await call('POST', '/api/orders/', { auth: ES, flags: ON, body: JSON.stringify(ORDER_BODY) });
 assert.ok(r.calls.some((c) => c.url.startsWith(SB)) && r.calls.some((c) => c.url.startsWith(DJ)));
 assert.equal(JSON.parse(r.text).from, 'django');
+
+r = await call('POST', '/api/stock-movements/', { auth: ES, flags: STK_ON, body: JSON.stringify(STK_MOV) });
+assert.ok(r.calls.some((c) => c.url.startsWith(SB)) && r.calls.some((c) => c.url.startsWith(DJ)));
+assert.equal(JSON.parse(r.text).from, 'django');
+
+globalThis.fetch = async (url) => {
+  calls.push({ url: String(url) });
+  return String(url).startsWith(SB) ? new Response('{"code":"PGRST301"}', { status: 401 })
+    : new Response('{"detail":"Invalid token"}', { status: 401 });
+};
+r = await call('POST', '/api/stock-movements/', { auth: ES, flags: STK_ON, body: JSON.stringify(STK_MOV) });
+assert.equal(r.res.status, 401);
+assert.equal(r.res.headers.get('x-served-by'), 'local');
+assert.ok(r.calls.some((c) => c.url.startsWith(DJ)));
+
+// Stock write uncertain outcome (timeout / 502) -> controlled 503, never falls back to Django
+globalThis.fetch = async (url) => {
+  calls.push({ url: String(url) });
+  if (String(url).startsWith(SB)) return new Response('bad gateway', { status: 502 });
+  return new Response('{"from":"django"}', { status: 200 });
+};
+r = await call('POST', '/api/stock-movements/', { auth: ES, flags: STK_ON, body: JSON.stringify(STK_MOV) });
+assert.equal(r.res.status, 503);
+assert.equal(r.res.headers.get('x-served-by'), 'supabase');
+assert.ok(r.calls.every((c) => !c.url.startsWith(DJ)));
+
+globalThis.fetch = async (url) => {
+  calls.push({ url: String(url) });
+  if (String(url).startsWith(SB)) throw new Error('network timeout');
+  return new Response('{"from":"django"}', { status: 200 });
+};
+r = await call('POST', '/api/stock-movements/bulk-receipt/', { auth: ES, flags: STK_ON, body: JSON.stringify(STK_BULK) });
+assert.equal(r.res.status, 503);
+assert.ok(r.calls.every((c) => !c.url.startsWith(DJ)));
 
 // Admin catalogue writes when sb_writes is on.
 const W_ON = { ...ON, sb_writes: 'on' };
@@ -409,6 +500,23 @@ for (const mockFetch of [
   assert.equal(r.res.status, 503);
   assert.ok(r.calls.some((c) => c.url.startsWith(SB)));
   assert.ok(r.calls.every((c) => !c.url.startsWith(DJ)), 'must not replay mutation to Django');
+}
+
+// Django cursor links must keep callers on the public storefront.
+{
+  const path = '/api/public/products/?school=example&cursor=abc';
+  globalThis.fetch = async () => Response.json({
+    next: DJ + path,
+    previous: null,
+    results: [{ id: ORDER }],
+  });
+  r = await call('GET', path);
+  assert.equal(r.res.headers.get('x-served-by'), 'local');
+  assert.deepEqual(JSON.parse(r.text), {
+    next: 'https://school-store.aqualite.workers.dev' + path,
+    previous: null,
+    results: [{ id: ORDER }],
+  });
 }
 
 console.log('worker route checks: all passed');
