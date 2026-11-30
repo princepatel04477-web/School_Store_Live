@@ -357,6 +357,16 @@ r = await call('POST', '/api/stock-movements/', { auth: ES, flags: STK_ON, body:
 assert.ok(r.calls.some((c) => c.url.startsWith(SB)) && r.calls.some((c) => c.url.startsWith(DJ)));
 assert.equal(JSON.parse(r.text).from, 'django');
 
+globalThis.fetch = async (url) => {
+  calls.push({ url: String(url) });
+  return String(url).startsWith(SB) ? new Response('{"code":"PGRST301"}', { status: 401 })
+    : new Response('{"detail":"Invalid token"}', { status: 401 });
+};
+r = await call('POST', '/api/stock-movements/', { auth: ES, flags: STK_ON, body: JSON.stringify(STK_MOV) });
+assert.equal(r.res.status, 401);
+assert.equal(r.res.headers.get('x-served-by'), 'local');
+assert.ok(r.calls.some((c) => c.url.startsWith(DJ)));
+
 // Stock write uncertain outcome (timeout / 502) -> controlled 503, never falls back to Django
 globalThis.fetch = async (url) => {
   calls.push({ url: String(url) });

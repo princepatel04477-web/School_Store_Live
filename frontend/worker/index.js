@@ -908,6 +908,13 @@ async function stockToSupabase(request, env, url) {
   }
 }
 
+// PostgREST rejected the JWT before executing the write.
+async function postgrestRejectedJwt(response) {
+  if (response.status !== 401) return false;
+  const error = await response.json();
+  return error?.code === 'PGRST301' || error?.code === 'PGRST303';
+}
+
 async function stockWritesToSupabase(request, env, url, bodyBytes) {
   if (request.method !== 'POST' || url.search || !env.STORE_EDGE_SECRET) return null;
   const fn = STOCK_WRITE_PATHS[url.pathname];
@@ -937,6 +944,7 @@ async function stockWritesToSupabase(request, env, url, bodyBytes) {
       body: JSON.stringify({ data }),
       signal: AbortSignal.timeout(SUPABASE_TIMEOUT_MS * 2),
     });
+    if (await postgrestRejectedJwt(res)) return null;
     if (res.status === 200) {
       const answer = await res.json();
       if (answer && answer.status === 0) return null;
@@ -1016,11 +1024,7 @@ async function writesToSupabase(request, env, url, bodyBytes) {
       body: JSON.stringify(args),
       signal: AbortSignal.timeout(SUPABASE_TIMEOUT_MS * 2),
     });
-    if (res.status === 401) {
-      // PostgREST rejected the JWT before executing the write.
-      const error = await res.json();
-      if (error?.code === 'PGRST301' || error?.code === 'PGRST303') return null;
-    }
+    if (await postgrestRejectedJwt(res)) return null;
     if (res.status !== 200) return writesUncertainError(request);
     const answer = await res.json();
     if (answer && answer.status === 0) return null;
