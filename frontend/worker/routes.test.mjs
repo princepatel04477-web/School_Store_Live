@@ -388,6 +388,17 @@ for (const st of [400, 403]) {
   const djCall = r.calls.find((c) => c.url.startsWith(DJ));
   assert.equal(new TextDecoder().decode(djCall.init.body), JSON.stringify(CP_BODY));
 }
+{
+  globalThis.fetch = async (url, init = {}) => {
+    calls.push({ url: String(url), init });
+    return String(url).startsWith(SB) ? new Response('{"code":"PGRST301"}', { status: 401 })
+      : new Response('{"detail":"Invalid token"}', { status: 401 });
+  };
+  r = await call('PATCH', `/api/variants/${ORDER}/`, { auth: ES, flags: W_ON, body: JSON.stringify({ active: true }) });
+  assert.equal(r.res.status, 401);
+  assert.equal(r.res.headers.get('x-served-by'), 'local');
+  assert.ok(r.calls.some((c) => c.url.startsWith(DJ)));
+}
 for (const mockFetch of [
   async (url, init = {}) => { calls.push({ url: String(url), init }); return String(url).startsWith(SB) ? new Response(JSON.stringify({ status: 404, body: {} }), { status: 200 }) : new Response('{"from":"django"}', { status: 200 }); },
   async (url, init = {}) => { calls.push({ url: String(url), init }); return String(url).startsWith(SB) ? new Response('bad gateway', { status: 502 }) : new Response('{"from":"django"}', { status: 200 }); },

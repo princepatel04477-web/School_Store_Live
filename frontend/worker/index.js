@@ -841,7 +841,7 @@ const WRITES_ROUTES = {
 };
 
 function writesUncertainError(request) {
-  return attachCors(new Response(JSON.stringify({ detail: 'Service temporarily unavailable. Please retry.' }), {
+  return attachCors(new Response(JSON.stringify({ detail: 'The write could not be confirmed. Refresh before trying again.' }), {
     status: 503,
     headers: { 'content-type': 'application/json', 'x-served-by': 'supabase', 'cache-control': 'no-store' },
   }), request);
@@ -884,6 +884,11 @@ async function writesToSupabase(request, env, url, bodyBytes) {
       body: JSON.stringify(args),
       signal: AbortSignal.timeout(SUPABASE_TIMEOUT_MS * 2),
     });
+    if (res.status === 401) {
+      // PostgREST rejected the JWT before executing the write.
+      const error = await res.json();
+      if (error?.code === 'PGRST301' || error?.code === 'PGRST303') return null;
+    }
     if (res.status !== 200) return writesUncertainError(request);
     const answer = await res.json();
     if (answer && answer.status === 0) return null;
