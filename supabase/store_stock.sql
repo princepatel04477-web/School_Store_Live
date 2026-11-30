@@ -228,9 +228,10 @@ END $$;
 CREATE OR REPLACE FUNCTION store_pay._ensure_india_stock_city() RETURNS uuid LANGUAGE plpgsql AS $$
 DECLARE
   v_id uuid := 'd50ed060-432d-4ef9-b4fb-0231b6de8d16'::uuid;
+  v_now timestamptz := clock_timestamp();
 BEGIN
-  INSERT INTO public.schools_city (id, code, name, state, active, created_at)
-  VALUES (v_id, 'INDIA-STOCK', 'India stock', '', false, clock_timestamp())
+  INSERT INTO public.schools_city (id, code, name, state, active, created_at, updated_at)
+  VALUES (v_id, 'INDIA-STOCK', 'India stock', '', false, v_now, v_now)
   ON CONFLICT (id) DO NOTHING;
   RETURN v_id;
 END $$;
@@ -448,7 +449,14 @@ BEGIN
     ));
   END IF;
 
-  RETURN store_pay._ret(201, store_pay._stock_movement_row(res.movement));
+  RETURN store_pay._ret(201, jsonb_build_object(
+    'variant', v.id,
+    'city', v_target_city_id,
+    'scope', v_scope,
+    'quantity_change', v_qty,
+    'reason', v_reason,
+    'reference_order', v_order_id
+  ));
 END $$;
 
 CREATE OR REPLACE FUNCTION store_pay.stock_movement_bulk_receipt(p_data jsonb DEFAULT '{}') RETURNS json
