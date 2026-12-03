@@ -1,12 +1,14 @@
 import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { portalApi, type PortalProduct, type ProductCityPrice } from '../../api';
+import { fieldErrors, portalApi, type PortalProduct, type ProductCityPrice } from '../../api';
 import { useAuth } from '../../auth';
 import { Search, Plus, X, Package, Receipt, RefreshCw, Check } from '../ui/icons';
 
 export function CityPricingView() {
   const queryClient = useQueryClient();
   const { user } = useAuth();
+
+  const [deleteError, setDeleteError] = useState('');
 
   const isCityAdmin = user?.role === 'ADMIN' && Boolean(user?.city);
   const [selectedCityId, setSelectedCityId] = useState<string>(user?.city || '');
@@ -88,7 +90,9 @@ export function CityPricingView() {
       }, 700);
     },
     onError: (err: any) => {
-      setModalError(err?.message || 'Failed to save city price.');
+      const fields = fieldErrors(err);
+      const detail = Object.values(fields).filter(Boolean).join(' ');
+      setModalError(detail || err?.message || 'Failed to save city price.');
     },
   });
 
@@ -96,7 +100,13 @@ export function CityPricingView() {
   const deletePriceMutation = useMutation({
     mutationFn: (overrideId: string) => portalApi.deleteCityPrice(overrideId),
     onSuccess: () => {
+      setDeleteError('');
       queryClient.invalidateQueries({ queryKey: ['portal-city-prices', activeCityId] });
+    },
+    onError: (err: any) => {
+      const fields = fieldErrors(err);
+      const detail = Object.values(fields).filter(Boolean).join(' ');
+      setDeleteError(detail || err?.message || 'Failed to reset city price.');
     },
   });
 
@@ -244,7 +254,7 @@ export function CityPricingView() {
       </div>
 
       {/* Active City Pricing Status Card */}
-      <div className="portal-stats-bar" style={{ display: 'flex', gap: '16px', marginBottom: '20px' }}>
+      <div className="portal-stats-bar" style={{ display: 'flex', flexWrap: 'wrap', gap: '16px', marginBottom: '20px' }}>
         <div className="portal-stat-pill">
           <span className="muted">Managing City:</span>
           <strong>{activeCity?.name || 'All India'} ({activeCity?.state || 'HQ'})</strong>
@@ -263,6 +273,7 @@ export function CityPricingView() {
 
       {/* Products Table (Organized by Product, eliminating excessive size scrolling!) */}
       <div className="portal-card">
+        {deleteError && <div className="portal-alert-error" style={{ marginBottom: '12px' }}>{deleteError}</div>}
         {productsLoading || pricesLoading ? (
           <div className="portal-loading">
             <RefreshCw width={20} height={20} className="spin" />
@@ -274,7 +285,7 @@ export function CityPricingView() {
             <p>No products match your current filters.</p>
           </div>
         ) : (
-          <div className="portal-table-wrapper">
+          <div className="portal-table-container">
             <table className="portal-table">
               <thead>
                 <tr>
