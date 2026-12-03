@@ -1,0 +1,118 @@
+{
+  "args": {
+    "scenario": "catalog-warm",
+    "base_url": "http://127.0.0.1:8765/api",
+    "steps": "1,10,25,50",
+    "step_duration": 20.0,
+    "warmup_duration": 5.0,
+    "tokens_file": "",
+    "threads": 16,
+    "embedded_server": false,
+    "server_pid": 28268,
+    "out": "../perf/results/load-catalog-warm.json"
+  },
+  "schools": [
+    "a778c7b5-2499-4e4e-b4ac-5ba23751a9a8",
+    "50b32473-4879-42b9-9470-c702de776afa",
+    "c66e7bb5-feee-491c-a623-a07552cd51e9",
+    "8a1a32c2-3b5d-45b1-b4e1-15642b422452",
+    "5d4af115-4e8e-4f36-971c-a3b40e3c91d8"
+  ],
+  "cities": [
+    "262d8ac3-f20f-4fc8-9be7-ef56557d1140",
+    "b0817425-5676-46f5-8a21-a64cb5f73ce9",
+    "cccf2384-20f3-4f2e-8dc0-6d8d6068c960"
+  ],
+  "results": {
+    "catalog-warm": [
+      {
+        "vus": 1,
+        "duration_s": 20.08,
+        "total_requests": 285,
+        "rps": 14.2,
+        "p50_ms": 24.07,
+        "p95_ms": 83.18,
+        "p99_ms": 96.69,
+        "max_ms": 120.44,
+        "errors": 0,
+        "error_pct": 0.0,
+        "status_codes": {
+          "200": 285
+        },
+        "db_connections": {
+          "peak": 3,
+          "mean": 2.9
+        },
+        "app_cpu_pct": 0.9,
+        "app_mem_mb": 72.2,
+        "gen_cpu_pct": 0.9
+      },
+      {
+        "vus": 10,
+        "duration_s": 20.12,
+        "total_requests": 818,
+        "rps": 40.7,
+        "p50_ms": 157.62,
+        "p95_ms": 484.68,
+        "p99_ms": 692.7,
+        "max_ms": 962.8,
+        "errors": 0,
+        "error_pct": 0.0,
+        "status_codes": {
+          "200": 818
+        },
+        "db_connections": {
+          "peak": 5,
+          "mean": 4.7
+        },
+        "app_cpu_pct": 2.0,
+        "app_mem_mb": 76.9,
+        "gen_cpu_pct": 4.7
+      },
+      {
+        "vus": 25,
+        "duration_s": 20.55,
+        "total_requests": 738,
+        "rps": 35.9,
+        "p50_ms": 492.31,
+        "p95_ms": 1555.28,
+        "p99_ms": 2396.87,
+        "max_ms": 3293.53,
+        "errors": 0,
+        "error_pct": 0.0,
+        "status_codes": {
+          "200": 738
+        },
+        "db_connections": {
+          "peak": 7,
+          "mean": 7.0
+        },
+        "app_cpu_pct": 1.7,
+        "app_mem_mb": 78.6,
+        "gen_cpu_pct": 4.8
+      },
+      {
+        "vus": 50,
+        "duration_s": 21.16,
+        "total_requests": 692,
+        "rps": 32.7,
+        "p50_ms": 1059.34,
+        "p95_ms": 3679.55,
+        "p99_ms": 5533.14,
+        "max_ms": 7578.26,
+        "errors": 0,
+        "error_pct": 0.0,
+        "status_codes": {
+          "200": 692
+        },
+        "db_connections": {
+          "peak": 8,
+          "mean": 8.0
+        },
+        "app_cpu_pct": 1.6,
+        "app_mem_mb": 79.3,
+        "gen_cpu_pct": 4.9
+      }
+    ]
+  }
+}

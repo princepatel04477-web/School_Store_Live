@@ -4,7 +4,7 @@ from django.core.cache import cache
 from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 
-from .cache_utils import versioned_cache_key
+from .cache_utils import request_cache_key, versioned_cache_key
 
 
 class VersionedListCacheMixin:
@@ -28,7 +28,7 @@ class VersionedListCacheMixin:
                 getattr(user, "school_id", ""),
             )
         )
-        request_key = f"{request.build_absolute_uri()}\x1f{scope}"
+        request_key = f"{request_cache_key(request)}\x1f{scope}"
         try:
             key = versioned_cache_key(
                 self.cache_namespace,

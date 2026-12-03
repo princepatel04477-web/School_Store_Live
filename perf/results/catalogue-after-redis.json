@@ -1,0 +1,59 @@
+{
+  "label": "after-redis",
+  "environment": {
+    "python": "3.11.9",
+    "django": "5.2.20",
+    "database": "postgresql 160016",
+    "db_host": "127.0.0.1:55433",
+    "cache_backend": "django_redis.cache.RedisCache",
+    "cache_location": "redis://127.0.0.1:56379/1",
+    "stock_scope": "india",
+    "machine": "Windows-10-10.0.26300-SP0"
+  },
+  "fixture": {
+    "products_total": 208,
+    "variants_total": 1180,
+    "matching_products_for_request": 112,
+    "pages": 5,
+    "page_size": 25
+  },
+  "request": "/api/public/products/?school=c66e7bb5-feee-491c-a623-a07552cd51e9&city=406d343c-ef58-46f4-8232-37e436b91345&grade=0b805ccc-16df-465d-88a1-0ef541728b3a&gender=boy",
+  "cold": {
+    "n": 40,
+    "queries": 7,
+    "p50_ms": 79.89,
+    "p95_ms": 90.19,
+    "min_ms": 73.0,
+    "max_ms": 234.66
+  },
+  "warm": {
+    "n": 40,
+    "queries": 4,
+    "p50_ms": 38.86,
+    "p95_ms": 44.2,
+    "min_ms": 32.99,
+    "max_ms": 48.36
+  },
+  "reordered_after_canonical_warm": {
+    "n": 40,
+    "queries": 4,
+    "p50_ms": 35.91,
+    "p95_ms": 44.33,
+    "min_ms": 28.32,
+    "max_ms": 62.75
+  },
+  "page2_warm": {
+    "n": 40,
+    "queries": 4,
+    "p50_ms": 27.73,
+    "p95_ms": 30.9,
+    "min_ms": 25.02,
+    "max_ms": 182.3
+  },
+  "warm_sql": [
+    "SELECT \"schools_school\".\"id\", \"schools_school\".\"city_id\" FROM \"schools_school\" WHERE (\"schools_school\".\"active\" AND \"schools_school\".\"is_public_store\" AND \"schools_school\".\"id\" = 'c66e7bb5feee491ca623a07552cd51e9'::uuid) ORDER BY \"schools_school\".\"name\" ASC LIMIT 1",
+    "SELECT \"schools_grade\".\"id\", \"schools_grade\".\"name\", \"schools_grade\".\"sort_order\" FROM \"schools_grade\" WHERE \"schools_grade\".\"id\" = '0b805ccc16df465d88a10ef541728b3a'::uuid ORDER BY \"schools_grade\".\"sort_order\" ASC LIMIT 1",
+    "SELECT 1 AS \"a\" FROM \"schools_schoolbranch\" WHERE (\"schools_schoolbranch\".\"active\" AND \"schools_schoolbranch\".\"city_id\" = '406d343cef5846f4823237e436b91345'::uuid AND \"schools_schoolbranch\".\"school_id\" = 'c66e7bb5feee491ca623a07552cd51e9'::uuid) LIMIT 1",
+    "SELECT \"inventory_stockbalance\".\"variant_id\" AS \"variant_id\", \"inventory_stockbalance\".\"stock_quantity\" AS \"stock_quantity\", \"inventory_stockbalance\".\"low_stock_threshold\" AS \"low_stock_threshold\" FROM \"inventory_stockbalance\" WHERE (\"inventory_stockbalance\".\"city_id\" = 'd50ed060432d4ef9b4fb0231b6de8d16'::uuid AND \"inventory_stockbalance\".\"variant_id\" IN ('21351ad0c9c84e3ebc33821c7c54a559'::uuid, '8e22aecfc7a24e33ad9d5eb5e49a06c6'::uuid, '91f0e14a43a840d3a576d97fb81afe4d'::uuid, '4a5845093b0e4520a7258c65a47bd2b0'::uuid, '8110ebf64c1a4283967594b45b0e0733'::uuid, '34fb1c353126405fa5c89cbb8b37a8cc'::uuid, '8f1a7d9d58b74395b87963343c91fbc8'::uuid, '41d3f2663a13461bbe8a864071b28f73'::uuid, '89134085aa2a4d8dadfc5a23222ff740'::uuid, '7c66ee9c759e4b5fb03d7f987c99b994'::uuid, 'a2f7bf99ca604616b802844c3c58e85a'::uuid, 'c0fa551cc3944575a1f1ea28f865e817'::uuid, '115c0d1a124546ad9f148d1c38b48899'::uuid, '1ea07df60f774e769013a35f38a22ad6'::uuid, '7a90244729e0436f8c4b41e48ab074ed'::uuid, 'b526c86ece2747e08b2bf31dbb90523a'::uuid, 'd192cd0798024b7f8a664049bcf58b31'::uuid, 'a097202aef7c4af5b93e9ff3934eefb8'::uuid, '2d19b96ea21d489daef401831208ba5e'::uuid, '792e67d9859249b99e2d65c999c0ffda'::uuid, 'd23da06b744f4fe9a14d6d4747f306cf'::uuid, '583a01cd21a945a29855863facfa7aaf'::uuid, '1e33615261bf44ea88b053d05f36ac5d'::uuid, '385d3f166a824391b9ca609dc10502a5'::uuid, '4b3d320755f949259b850ce972042014'::uuid, 'b5ddba8696ef4e88a38cfbbf9f258814'::uuid, '08ea47b60f0e4fd78a68e7fb78948157'::uuid, '2c86b044da304e5a9094d3ad3158f198'::uuid, '6e49405dc31c485d8c4c036f2dd87d78'::uuid, 'a6f16c6e5f7347e5ab94acd560dcbb4b'::uuid, '7c2041ed1f374cbb8d8bcdb166b287c1'::uuid, '7eb885e146aa4973804d7f18b6ba3604'::uuid, '82e61a087073448ba44aea68c74fafd8'::uuid, 'ff225aaf48d04681b8a1fac51bca20a8'::uuid, 'f940e7407243403d830e216aa5f40b25'::uuid, '1d6e7a0efc1e4a0fbea0b904409b9040'::uuid, 'ddba0f274a894c448c0e04c1414fdef4'::uuid, 'a352eaf0f438432d8eafc206a8f9311a'::uuid, '0cca31aaac844886aa276d8015697d82'::uuid, '56dfeea6d97f49d6932db326f18e4f81'::uuid, '1ea5e28b16fb49db8c3772c6d63f2658'::uuid, '8042650aa72942feb9715e2392af4e88'::uuid, '4732430da4484843ab7fce783630026f'::uuid, '86331dd8359e4e418ac337f1692d1b22'::uuid, '2316466041894884816a962593dc065c'::uuid, '75b34b283e38441f9eea9a8aa86bfad9'::uuid, '231e7813ccc946149fb8af0356f4bf76'::uuid, '170e8f85add44f75b8d5c6c822b9e7e6'::uuid, '1ff20fe1c0fd4da292e840a69fc6b0a9'::uuid, '208de9b65de94b58b76f503d94a0d75a'::uuid, '4752da3e88da477ca3d74507a7f95f54'::uuid, 'f19f035e849f400f8ce48bde960e4de7'::uuid, '716fa19765424a828159be3380b84e24'::uuid, 'b93ac2ec5dce45e698e5a96d7343ccd8'::uuid, '3dbf7300a143448e81de9f8cb18c436d'::uuid, 'bf353f93686d43aaa7179559ea4bb6e2'::uuid, 'fca8c254e33d4dafa43186b358887427'::uuid, 'fb6d732812af4909bbb38ff8676ada5f'::uuid, '599727795fc6414899986682b3d2774b'::uuid, 'e18e785b791a48aeb8f7fc49e8d7434e'::uuid, 'c8a3ce0b9894431eb9d79d6d2bec557c'::uuid, '3bb64152c5f640319e3314d50deefcf6'::uuid, '845ae6291a274770ae45b7b1d322ff50'::uuid, 'fe89c70da5c54623959e467690b1296a'::uuid, '384472497be4467fb2cc735803596a30'::uuid, '227c0ed4cac24d85ae6f72eb68f5a049'::uuid, '8de34b6f2ec949e98e813f68e9074308'::uuid, '8376653061ef41d884516e7c4ed12980'::uuid, '7236a332ab81406a9874892a8273daee'::uuid, '182688575f5d467eb6c7a122c88f4b31'::uuid, 'dc86abc98d45444498dbc48fb9f7c07c'::uuid, '21c2766ff9894e9985af79a735ea9976'::uuid, 'fdbfa46bfd13444bb99435cc20b3ac57'::uuid, '09fd8b0889be48baaa31f170e95e26a0'::uuid, 'a5ca0424342542f4b924d465d515b1d0'::uuid, '537fb42db4a94cba8f49809b16df7551'::uuid, 'dc98a1a8118446019af7fd233455eaf6'::uuid, '80b0056f052040b7991e7b8ea5d6ef43'::uuid, '8683aeacebdc4cd799df3b85ddc038e5'::uuid, '271b42ade7894880b7122182a91da6c2'::uuid, 'c7af6808d35a4551ad3f9738d561cfa2'::uuid, '4a053106a19c43e5b425f48a523c1c0b'::uuid, '910f31c18ea343c08386037057d651d7'::uuid, 'b4e0eaedd5134768a27f9fde3666f004'::uuid, 'a347e6b4aaa94f99b51e512c5ef703e6'::uuid, '189cc230170c472297fb3b19a6e57c35'::uuid, 'e7f418cff470483ea831db7c5ae481cc'::uuid, '1db60072db714e59845dad9fee31c5eb'::uuid, 'a6f9ba84c2254ba38d93b3b308ef7f1d'::uuid, 'db51055c15f442d0bba6daa3bffb0826'::uuid, 'f89aba912b0546cf93f084817569d2fa'::uuid, 'c45d99cc23104b4584c666903af194af'::uuid, '998507a996c94e1ab283334eef890039'::uuid, '69f0c360a56d46e4971f860dbdbd0a67'::uuid, '32a037b33e194741a52bc45a7590fc63'::uuid, 'ac79b8dccac3437197550f9a4ab955f1'::uuid, 'a5c9e0ad47274b22a389d1a05d312db8'::uuid, 'f8289c4b0c1440ac9c2bbc10746e29f0'::uuid, '01085b2b5fc447fdb556cb1c5a7f70cb'::uuid, '256d29f276e94d0b966e56129f292d50'::uuid, '53ee33bc0d724d19b3e1ef2213204c3a'::uuid, 'b92ef32fb1a04ed8bf381b0235a27fed'::uuid, 'fd32006f098540bb997a30f3063c408d'::uuid, 'b89aaa40f51e409bb1df202fd88451ec'::uuid, '0444368766ee45999f0b2cd0a5bf557f'::uuid, 'a213f10556844e0aa575854241be5326'::uuid, 'a931d94e47924682b555b82aaaed6fc0'::uuid, 'c173685f482d4b518cfb0097cca1e33b'::uuid, '0502dd4bfe664dea8ddb6fc8613d0152'::uuid, 'a7c942ef8c2441448c89add5176199f8'::uuid, '2e782c87006e4bb88118077b2c175712'::uuid, '6396eb6536b5401d9a8830a5f31be98d'::uuid, 'f7ccf46d1d744d808d1b6f5b7d844820'::uuid, 'eebe45f8832c493abfbd4ac7141db3c7'::uuid, '0784077f9f254a04a8f529a1a100ae47'::uuid, '5a6cdb65106f412a95ef3d8c79c67614'::uuid, '9034b3179879447bb459f397395830c8'::uuid, '9477ff315961408cb1587ce2ae289d24'::uuid, '917477c97992424abe06a0fcf050e70b'::uuid, 'c03d1485d0e5483babbd8e960f2060c4'::uuid, '2b62db22f2a34d35ace93b5bd7f0eb1b'::uuid, '53e8b405674a4d42aa6e8552c52f7b7a'::uuid, '0acf4f7b02ec4134a1ffac9bbd491d5d'::uuid, 'fde4df9287b545129c1e96b469da0f21'::uuid, '837f22af9e06407f95ae267e19f441d7'::uuid, '78f4825c6ee94842ab1bce7904e62fda'::uuid, '25c0bb4569624bb2923fabde93cacf34'::uuid, 'e4eb4eef5f21474cb5c8c8a30e18079f'::uuid, '33339aaaa37048868a458fb9813bbcff'::uuid, 'b7fb6a1c52eb46e791ac40ed6b5c270c'::uuid, 'fa1ba727ab5a49c686b1624d5cf24277'::uuid, '4a8b943d22bf481baa418bd93ff7e725'::uuid, 'cadb902e14924369882c49377a69e42e'::uuid, '00b9dd2057b340fba160adf0ba1b5465'::uuid)) ORDER BY \"inventory_stockbalance\".\"city_id\" ASC, 1 ASC"
+  ]
+}

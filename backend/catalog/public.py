@@ -17,6 +17,7 @@ from rest_framework.views import APIView
 from common.cache_utils import (
     CATALOG_CACHE_VERSION_KEY,
     SCHOOL_LIST_CACHE_VERSION_KEY,
+    request_cache_key,
     versioned_cache_key,
 )
 from common.pagination import BoundedCursorPagination
@@ -482,7 +483,7 @@ class PublicProductList(APIView):
         try:
             cache_key = versioned_cache_key(
                 "catalog:public:filtered-metadata",
-                request.build_absolute_uri(),
+                request_cache_key(request),
                 CATALOG_CACHE_VERSION_KEY,
                 SCHOOL_LIST_CACHE_VERSION_KEY,
             )

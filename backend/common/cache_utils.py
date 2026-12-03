@@ -1,4 +1,5 @@
 import hashlib
+from urllib.parse import urlencode
 
 from django.core.cache import cache
 
@@ -37,6 +38,14 @@ def versioned_cache_key(namespace: str, request_key: str, *version_keys: str) ->
     )
     digest = hashlib.sha256(f"{versions}\x1f{request_key}".encode()).hexdigest()
     return f"{namespace}:{digest}"
+
+
+def request_cache_key(request) -> str:
+    """The request's absolute URL with its query parameters sorted, so the same
+    filters sent in any order share one cache entry."""
+    query = urlencode(sorted(request.GET.lists()), doseq=True)
+    url = request.build_absolute_uri(request.path)
+    return f"{url}?{query}" if query else url
 
 
 def invalidate_catalog_cache() -> None:
