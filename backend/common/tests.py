@@ -40,13 +40,16 @@ class FoundationAndDataModelTests(TestCase):
             OrderItem,
             OrderStatusEvent,
             StockMovement,
-            DailySalesSummary,
         ]
         for model in models_to_check:
             obj = model.objects.first()
             self.assertIsNotNone(obj, f"{model.__name__} should have seeded instance")
             self.assertIsInstance(obj.pk, uuid.UUID)
             self.assertEqual(obj.pk.version, 4)
+        # Sales rollups skip sample orders (analytics.services.SAMPLE_ORDER_PREFIXES),
+        # so seed_data leaves DailySalesSummary empty. Check its key default directly.
+        self.assertFalse(DailySalesSummary.objects.exists())
+        self.assertEqual(DailySalesSummary().pk.version, 4)
 
     def test_all_models_registered_in_django_admin(self):
         models_to_check = [
@@ -172,7 +175,34 @@ class FoundationAndDataModelTests(TestCase):
     @requires_postgres
     def test_perf_orders_generator_command(self):
         call_command("seed_perf_orders", count=100, reset=True)
-        self.assertGreaterEqual(
-            Order.objects.filter(order_number__startswith="ORD-PERF-").count(),
-            100,
-        )
+        perf = Order.objects.filter(order_number__startswith="ORD-PERF-")
+        self.assertGreaterEqual(perf.count(), 100)
+
+        # COPY writes by position, so a value in the wrong slot would still
+        # insert. Check each row reads back with the right value in each column.
+        for order in perf.select_related("school", "student").prefetch_related(
+            "items__variant__product"
+        ):
+            self.assertEqual(order.student.school_id, order.school_id)
+            self.assertEqual(order.city_id, order.school.city_id)
+            self.assertEqual(order.student_class, order.student.class_name)
+            self.assertEqual(order.payer_id, order.placed_by_id)
+            self.assertIn(order.placed_by_role, ("PARENT", "TEACHER"))
+            self.assertEqual(order.payment_method, Order.PaymentMethod.ONLINE)
+            self.assertEqual(order.cancel_reason, "")
+            self.assertEqual(order.subtotal, order.total)
+            items = list(order.items.all())
+            self.assertEqual(len(items), 1)
+            item = items[0]
+            product = item.variant.product
+            self.assertEqual(item.category_id, product.category_id)
+            self.assertEqual(item.unit_price_snapshot, product.selling_price)
+            self.assertEqual(item.unit_cost_snapshot, product.cost_price)
+            self.assertEqual(order.total, item.unit_price_snapshot * item.quantity)
+            self.assertIn(product.school_id, (None, order.school_id))
+            self.assertEqual(item.customisation_data, {})
+            self.assertFalse(item.fit_shoulder_edited)
+            self.assertEqual(
+                (item.fit_source, item.chosen_size, item.fit_model_version, item.fit_feedback),
+                ("", "", "", ""),
+            )

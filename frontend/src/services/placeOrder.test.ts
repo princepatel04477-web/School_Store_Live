@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import contract from '../test/fixtures/payment-contract.json';
+import { ApiError } from '../api';
 import type { PaymentView } from '../api';
-import { loadPendingOrder, prepareOrder, settlePendingOrder, submitOrder } from './placeOrder';
+import { loadPendingOrder, orderErrorMessage, prepareOrder, settlePendingOrder, submitOrder } from './placeOrder';
 
 type State = PaymentView['state'];
 const states = (contract as unknown as { states: Record<State, { detail: { payment_view: PaymentView } }> }).states;
@@ -78,5 +79,13 @@ describe('retry safety when the same bag is checked out again', () => {
     expect(settlePendingOrder('order-1', views.RELEASED)).toBe(false);
     expect(loadPendingOrder()).toBeNull();
     expect(prepareOrder(base).idempotency_key).not.toBe(first.idempotency_key);
+  });
+
+  it('maps insufficient stock 400 responses to err.soldOut', () => {
+    const err = new ApiError('Something went wrong', 400, {
+      // DRF's shape for ValidationError({"items": "..."}) from OrderCreateSerializer.
+      items: ['Insufficient stock for SKU G-SHIRT-1 in this city.'],
+    });
+    expect(orderErrorMessage(err)).toBe('err.soldOut');
   });
 });

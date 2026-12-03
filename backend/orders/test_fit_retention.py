@@ -12,6 +12,7 @@ from rest_framework.test import APIClient
 from accounts.models import User
 from accounts.serializers import build_tokens_for_user
 from catalog.models import ProductVariant, SizeChartRow, SizingSample
+from common.testing import seed_sellable_stock
 from schools.models import Student
 
 from .fit_retention import clear_fit_data
@@ -28,6 +29,7 @@ class FitRetentionTests(TestCase):
         cls.parent = User.objects.get(username="parent_rahul")
         cls.student = Student.objects.get(gr_number="DPS-2026-001")  # DPS Surat, class 5
         cls.shirt_30 = ProductVariant.objects.get(sku="DPS-SHIRT-30")
+        seed_sellable_stock(cls.shirt_30, cls.student.school.city, 50)
         for i, sku in enumerate(["DPS-SHIRT-28", "DPS-SHIRT-30", "DPS-SHIRT-32", "DPS-SHIRT-34"]):
             SizeChartRow.objects.create(
                 variant=ProductVariant.objects.get(sku=sku),

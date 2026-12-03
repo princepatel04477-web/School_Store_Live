@@ -7,8 +7,8 @@ corrigendum). Each store item shows exactly one photo, so an item sold for one
 class band can only ever show the photo made for that band.
 
 Photos live in frontend/public/products/ and the React build ships them. A
-photo marked ``replaced`` has two files, ``<file>.webp`` (1000 px, product
-sheet) and ``<file>-400.webp`` (400 px, cards and lists). A photo not marked
+photo marked ``replaced`` has two files, ``<file>.webp`` (1024x1536 portrait,
+product sheet) and ``<file>-400.webp`` (400x600, cards and lists). A photo not marked
 ``replaced`` is an older photo that stays until a new one is supplied; see
 MISSING_IMAGES.md at the repo root.
 

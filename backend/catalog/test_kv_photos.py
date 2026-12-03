@@ -97,19 +97,19 @@ class KvPhotosTests(TestCase):
         return Product.objects.filter(school=self.kv)
 
     def test_every_photo_is_shipped_at_the_right_size(self):
+        # KV model photos are portrait (2:3): 1024x1536, with a 400x600 card file for
+        # replaced photos. The plain photos (catalog/kv_photos.PLAIN_FOLDER) stay square.
         for photo in KV_PHOTOS:
-            full = PRODUCTS_DIR / f"{photo.file}.webp"
-            self.assertTrue(full.exists(), full.name)
-            with Image.open(full) as image:
+            with self.subTest(photo=photo.file):
+                full = PRODUCTS_DIR / f"{photo.file}.webp"
+                self.assertTrue(full.exists(), full.name)
+                with Image.open(full) as image:
+                    self.assertEqual(image.size, (1024, 1536), full.name)
                 if photo.replaced:
-                    self.assertEqual(image.size, (1000, 1000), full.name)
-                else:
-                    self.assertEqual(image.width, image.height, full.name)
-            if photo.replaced:
-                thumb = PRODUCTS_DIR / f"{photo.file}-400.webp"
-                self.assertTrue(thumb.exists(), thumb.name)
-                with Image.open(thumb) as image:
-                    self.assertEqual(image.size, (400, 400), thumb.name)
+                    thumb = PRODUCTS_DIR / f"{photo.file}-400.webp"
+                    self.assertTrue(thumb.exists(), thumb.name)
+                    with Image.open(thumb) as image:
+                        self.assertEqual(image.size, (400, 600), thumb.name)
 
     def test_photo_names_are_lowercase_kebab_case(self):
         for photo in KV_PHOTOS:

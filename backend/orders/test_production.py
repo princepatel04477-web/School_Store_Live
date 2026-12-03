@@ -14,7 +14,7 @@ from decimal import Decimal
 from unittest.mock import patch
 
 from django.db import connection
-from django.test import TestCase, TransactionTestCase
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from rest_framework import status
@@ -28,7 +28,7 @@ from inventory.services import apply_stock_movement
 from orders.payment import RazorpayGateway
 from orders.models import Order, OrderItem, OrderStatusEvent
 from schools.models import City, School, Student
-from common.testing import requires_postgres
+from common.testing import requires_postgres, seed_sellable_stock
 
 
 class ProductionRoleScopingTests(TestCase):
@@ -129,17 +129,24 @@ class ConcurrentStockCheckoutTests(TransactionTestCase):
         self.prod = Product.objects.create(name="Math Book", category=self.cat, school=self.school, cost_price=Decimal("100.00"), selling_price=Decimal("150.00"), gender=Product.Gender.UNISEX)
         self.variant = ProductVariant.objects.create(product=self.prod, sku="BOOK-MATH-01", size="Standard", school=self.school)
 
-        # Set stock balance to exactly 1 unit
-        apply_stock_movement(
-            variant=self.variant,
-            city_id=self.city.id,
-            quantity_change=1,
-            reason=StockMovement.Reason.INITIAL_STOCK,
-        )
+    def _seed_one_unit(self):
+        # Exactly 1 unit, in the row checkout debits (shared India row or the city row).
+        return seed_sellable_stock(self.variant, self.city, 1, reason=StockMovement.Reason.INITIAL_STOCK)
 
     @requires_postgres
     def test_atomic_stock_decrement_preventing_oversell(self):
+        """Shared India stock (the default): two buyers, one unit, exactly one order."""
+        self._run_two_buyers_for_one_unit()
+
+    @requires_postgres
+    @override_settings(INDIA_STOCK=False)
+    def test_atomic_stock_decrement_preventing_oversell_city_stock(self):
+        """City stock mode: the same race against the city's own row."""
+        self._run_two_buyers_for_one_unit()
+
+    def _run_two_buyers_for_one_unit(self):
         """Two checkout attempts with stock=1: exactly 1 must succeed and 1 must fail with insufficient stock."""
+        seeded = self._seed_one_unit()
         success_count = [0]
         failure_count = [0]
         failures = []
@@ -176,8 +183,14 @@ class ConcurrentStockCheckoutTests(TransactionTestCase):
         self.assertEqual(failure_count[0], 1, "Exactly one concurrent checkout should fail due to stock depletion")
 
         # Confirm database balance is exactly 0 and never negative
-        balance = StockBalance.objects.get(city=self.city, variant=self.variant)
-        self.assertEqual(balance.stock_quantity, 0)
+        seeded.refresh_from_db()
+        self.assertEqual(seeded.stock_quantity, 0)
+        self.assertEqual(
+            StockMovement.objects.filter(
+                variant=self.variant, reason=StockMovement.Reason.ORDER_PLACED
+            ).count(),
+            1,
+        )
 
 
 class PaymentAndWebhookIdempotencyTests(TestCase):

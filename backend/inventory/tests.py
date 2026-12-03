@@ -1,5 +1,5 @@
 from django.core.management import call_command
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from accounts.models import User
@@ -16,6 +16,13 @@ from .services import (
 )
 
 
+# CityStockTests specifically verifies per-city stock isolation when INDIA_STOCK=False.
+@override_settings(
+    INDIA_STOCK=False,
+    RAZORPAY_KEY_ID="rzp_test_inv",
+    RAZORPAY_KEY_SECRET="inv_secret",
+    RAZORPAY_WEBHOOK_SECRET="inv_webhook_secret",
+)
 class CityStockTests(TestCase):
     @classmethod
     def setUpTestData(cls):

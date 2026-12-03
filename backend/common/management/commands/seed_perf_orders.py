@@ -141,7 +141,7 @@ class Command(BaseCommand):
                 student_id, parent_id, school_id, city_id, student_class, status,
                 subtotal, total, payment_status, payment_method, fulfillment_type,
                 razorpay_order_id, razorpay_payment_id, razorpay_signature,
-                delivery_details, created_at, updated_at
+                delivery_details, created_at, updated_at, cancel_reason
             ) FROM STDIN
         """
         item_copy_sql = """
@@ -149,7 +149,7 @@ class Command(BaseCommand):
                 id, order_id, variant_id, category_id,
                 quantity, unit_price_snapshot, unit_cost_snapshot, customisation_data,
                 fit_source, fit_shoulder_edited, recommended_size, recommended_alt_size,
-                recommendation_status, chosen_size
+                recommendation_status, chosen_size, fit_model_version, fit_feedback
             ) FROM STDIN
         """
 
@@ -224,6 +224,8 @@ class Command(BaseCommand):
                             delivery_details,
                             ts,
                             ts,
+                            # COPY skips Django defaults: give NOT NULL text columns their "".
+                            "",
                         )
                     )
                     item_rows.append(
@@ -243,6 +245,8 @@ class Command(BaseCommand):
                             "",
                             "",
                             "",
+                            "",  # fit_model_version
+                            "",  # fit_feedback
                         )
                     )
 

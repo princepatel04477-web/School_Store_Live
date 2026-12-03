@@ -22,6 +22,7 @@ from rest_framework.test import APIClient
 
 from accounts.models import User
 from catalog.models import Category, Product, ProductVariant
+from common.testing import seed_sellable_stock
 from orders.image_tasks import process_customisation_image, purge_delivered_child_photos
 from orders.models import Order, OrderItem, OrderStatusEvent, PhotoConsent
 from orders.serializers import OrderCreateSerializer
@@ -34,6 +35,11 @@ from orders.storage import (
 from schools.models import City, School, Student
 
 
+@override_settings(
+    RAZORPAY_KEY_ID="rzp_test_cust",
+    RAZORPAY_KEY_SECRET="cust_secret",
+    RAZORPAY_WEBHOOK_SECRET="cust_webhook_secret",
+)
 class CustomisationEndToEndTests(TestCase):
     def setUp(self):
         self.city = City.objects.create(name="Surat", code="SUR")
@@ -146,17 +152,8 @@ class CustomisationEndToEndTests(TestCase):
             sku="ID-CR80-STD",
         )
 
-        from inventory.models import StockBalance
-        StockBalance.objects.create(
-            city=self.city,
-            variant=self.notebook_variant,
-            stock_quantity=100,
-        )
-        StockBalance.objects.create(
-            city=self.city,
-            variant=self.idcard_variant,
-            stock_quantity=100,
-        )
+        seed_sellable_stock(self.notebook_variant, self.city, 100)
+        seed_sellable_stock(self.idcard_variant, self.city, 100)
 
     def test_presigned_upload_url_generation(self):
         """API issues short-lived pre-signed upload URL once a live consent exists."""

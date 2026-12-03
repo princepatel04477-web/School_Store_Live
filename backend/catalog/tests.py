@@ -10,7 +10,8 @@ from rest_framework.test import APIClient
 
 from accounts.models import User
 from accounts.serializers import build_tokens_for_user
-from inventory.services import apply_stock_movement
+from common.testing import seed_sellable_stock
+from inventory.services import apply_stock_movement, sales_stock_city
 from schools.models import City, Grade, School, Student
 
 from .catalogue import student_grade_id
@@ -411,6 +412,7 @@ class PublicCatalogTests(TestCase):
             product__school=self.dps,
             product__gender__in=["boy", "unisex"],
         ).first()
+        seed_sellable_stock(v_uniform, self.surat, 50)
         # Only items this boy can buy: his school's or general ones, for boys, still on sale
         for_boy = ProductVariant.objects.filter(
             Q(product__school=self.dps) | Q(product__school__isnull=True),
@@ -425,6 +427,8 @@ class PublicCatalogTests(TestCase):
         self.assertIsNotNone(v_shoes)
         self.assertIsNotNone(v_acc)
         self.assertIsNotNone(v_stat)
+        for v in (v_uniform, v_shoes, v_acc, v_stat):
+            seed_sellable_stock(v, self.surat, 50)
 
         # Place single order containing all 4 categories
         from accounts.serializers import build_tokens_for_user
@@ -450,7 +454,12 @@ class PublicCatalogTests(TestCase):
             ],
         }
 
-        res = client.post("/api/orders/", payload, format="json")
+        with override_settings(
+            RAZORPAY_KEY_ID="rzp_test_cat",
+            RAZORPAY_KEY_SECRET="cat_secret",
+            RAZORPAY_WEBHOOK_SECRET="cat_webhook_secret",
+        ):
+            res = client.post("/api/orders/", payload, format="json")
         self.assertEqual(res.status_code, 201, res.json())
         order_id = res.json()["id"]
 
@@ -474,6 +483,7 @@ class PublicCatalogTests(TestCase):
             product__school=self.dps,
             product__gender__in=["boy", "unisex"],
         ).first()
+        seed_sellable_stock(v_uniform, self.surat, 50)
 
         client = APIClient()
         token = build_tokens_for_user(teacher)["access"]
@@ -487,7 +497,12 @@ class PublicCatalogTests(TestCase):
             ],
         }
 
-        res = client.post("/api/orders/", payload, format="json")
+        with override_settings(
+            RAZORPAY_KEY_ID="rzp_test_cat",
+            RAZORPAY_KEY_SECRET="cat_secret",
+            RAZORPAY_WEBHOOK_SECRET="cat_webhook_secret",
+        ):
+            res = client.post("/api/orders/", payload, format="json")
         self.assertEqual(res.status_code, 201, res.json())
         data = res.json()
         self.assertEqual(data["student"], str(boy.id))
@@ -620,6 +635,9 @@ class StudentCatalogueTests(TestCase):
 
     def test_stock_flags_are_fresh_even_when_catalogue_is_cached(self):
         variant = ProductVariant.objects.get(sku="SHOE-BLK-UK2")
+        bal = seed_sellable_stock(variant, self.surat, 400)
+        bal.low_stock_threshold = 20
+        bal.save(update_fields=["low_stock_threshold"])
 
         body, _ = self.names_for(self.boy)
         shoes = next(p for p in body["products"] if p["name"] == "All-Weather Black Velcro School Shoes")
@@ -632,7 +650,7 @@ class StudentCatalogueTests(TestCase):
         Product.objects.filter(pk=shoes["id"]).update(name="RENAMED DIRECTLY")
         apply_stock_movement(
             variant=variant,
-            city_id=self.surat.pk,
+            city_id=sales_stock_city(self.surat.pk),
             quantity_change=-395,  # 400 seeded, threshold 20 -> now 5 = LOW
             reason="ADJUSTMENT",
         )

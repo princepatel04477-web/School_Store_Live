@@ -24,9 +24,9 @@ from rest_framework.test import APIClient
 from accounts.models import User
 from accounts.serializers import build_tokens_for_user
 from catalog.models import Category, Product, ProductCityPrice, ProductVariant
-from common.testing import requires_postgres
+from common.testing import requires_postgres, seed_sellable_stock
 from inventory.models import StockBalance, StockMovement
-from inventory.services import apply_stock_movement
+from inventory.services import apply_stock_movement, sales_stock_city
 from orders.models import (
     Order,
     OrderItem,
@@ -92,8 +92,8 @@ class RazorpayTestBase(TestCase):
         )
         # Set city price override: 450.00 instead of default 400.00
         ProductCityPrice.objects.create(city=cls.city, product=cls.product, selling_price=Decimal("450.00"))
-        # Add stock
-        apply_stock_movement(variant=cls.variant, city_id=cls.city.id, quantity_change=50, reason="INITIAL_STOCK")
+        # Add stock into the sellable stock city (India stock when INDIA_STOCK=True)
+        seed_sellable_stock(cls.variant, cls.city, 50)
 
     def setUp(self):
         cache.clear()
@@ -102,11 +102,16 @@ class RazorpayTestBase(TestCase):
         self.parent_client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
 
     def stock(self):
-        return StockBalance.objects.get(city=self.city, variant=self.variant).stock_quantity
+        return StockBalance.objects.get(city_id=sales_stock_city(self.city.id), variant=self.variant).stock_quantity
 
     def make_order(self, number=None, quantity=1, **extra):
         num = number or f"ORD-{uuid.uuid4().hex[:12].upper()}"
-        apply_stock_movement(variant=self.variant, city_id=self.city.id, quantity_change=-quantity, reason="ORDER_PLACED")
+        apply_stock_movement(
+            variant=self.variant,
+            city_id=sales_stock_city(self.city.id),
+            quantity_change=-quantity,
+            reason="ORDER_PLACED",
+        )
         price = Decimal("450.00")
         total = price * quantity
         order = Order.objects.create(
@@ -149,6 +154,10 @@ class QuoteAndCreateTests(RazorpayTestBase):
         from inventory.services import india_stock_city
 
         india = india_stock_city()
+        india_before = StockBalance.objects.get(city=india, variant=self.variant).stock_quantity
+        apply_stock_movement(
+            variant=self.variant, city_id=self.city.id, quantity_change=10, reason="INITIAL_STOCK"
+        )
         apply_stock_movement(
             variant=self.variant, city_id=india.id, quantity_change=4, reason="INITIAL_STOCK"
         )
@@ -172,8 +181,8 @@ class QuoteAndCreateTests(RazorpayTestBase):
             format="json",
         )
         self.assertEqual(order.status_code, 201, order.data)
-        self.assertEqual(StockBalance.objects.get(city=india, variant=self.variant).stock_quantity, 2)
-        self.assertEqual(self.stock(), 50)
+        self.assertEqual(StockBalance.objects.get(city=india, variant=self.variant).stock_quantity, india_before + 4 - 2)
+        self.assertEqual(StockBalance.objects.get(city=self.city, variant=self.variant).stock_quantity, 10)
 
     def test_01_quote_total_equals_order_total_uses_city_price_and_writes_nothing(self):
         payload = {

@@ -10,6 +10,7 @@ from rest_framework.test import APIClient
 from accounts.models import User
 from accounts.serializers import build_tokens_for_user
 from catalog.models import ProductVariant, SizeChartRow
+from common.testing import seed_sellable_stock
 from schools.models import Student, StudentMeasurement
 
 from .models import OrderItem, OrderItemExchange
@@ -37,6 +38,8 @@ class FitLoggingTests(TestCase):
         cls.shoes = ProductVariant.objects.filter(
             product__category__slug="school-shoes", product__school__isnull=True, active=True
         ).first()
+        for variant in (cls.shirt_30, cls.shirt_32, cls.shoes):
+            seed_sellable_stock(variant, cls.student.school.city, 50)
         for sku, (h_min, h_max, w_min, w_max) in SHIRT_CHART.items():
             SizeChartRow.objects.create(
                 variant=ProductVariant.objects.get(sku=sku),
@@ -169,6 +172,7 @@ class ExchangeTests(TestCase):
         parent = User.objects.get(username="parent_rahul")
         student = Student.objects.get(gr_number="DPS-2026-001")
         cls.shirt_30 = ProductVariant.objects.get(sku="DPS-SHIRT-30")
+        seed_sellable_stock(cls.shirt_30, student.school.city, 10)
         client = APIClient()
         client.credentials(HTTP_AUTHORIZATION=f"Bearer {build_tokens_for_user(parent)['access']}")
         res = client.post(
