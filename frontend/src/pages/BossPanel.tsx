@@ -1,4 +1,5 @@
 import { PaymentsToCheck } from '../components/PaymentsToCheck';
+import { PackingQueue } from '../components/admin/PackingQueue';
 import { useEffect, useMemo, useState } from 'react';
 import { X, Overview, BarChart as BarChartIcon, Users, SchoolBuilding, Eye, Ruler, ShoppingBag, ShieldCheck, Package } from '../components/ui/icons';
 import { PanelShell, type PanelNavItem } from '../components/admin/PanelShell';
@@ -15,6 +16,7 @@ import { SizeAdviceAccuracyCard } from '../components/admin/SizeAdviceAccuracyCa
 import { RetailersManager } from '../components/admin/retail/RetailersManager';
 import { SchoolRequestsReview } from '../components/admin/retail/SchoolRequestsReview';
 import { TeacherControlView } from '../components/admin/TeacherControlView';
+import { ExchangeQueue } from '../components/admin/ExchangeQueue';
 
 const NAV: PanelNavItem[] = [
   { to: '', label: 'Overview', icon: Overview, end: true },
@@ -23,6 +25,8 @@ const NAV: PanelNavItem[] = [
   { to: 'teachers', label: 'Teachers & ID Access', icon: Users },
   { to: 'schools', label: 'School Commissions', icon: SchoolBuilding },
   { to: 'payments', label: 'Payments to check', icon: ShoppingBag },
+  { to: 'packing', label: 'Packing', icon: Package },
+  { to: 'exchanges', label: 'Size Exchanges', icon: Ruler },
   { to: 'view-as', label: 'View As (Audit)', icon: Eye },
   { to: 'size-charts', label: 'Size Charts', icon: Ruler },
   { to: 'school-requests', label: 'School Requests', icon: ShieldCheck },
@@ -49,11 +53,13 @@ export default function BossPanel() {
     <PanelShell base="/boss" role="Owner / Boss Executive" context="Global Business View" nav={NAV}>
       <Routes>
         <Route index element={<BossOverviewView />} />
+        <Route path="packing" element={<PackingQueue />} />
         <Route path="analytics" element={<BossAnalyticsChartsView />} />
         <Route path="management" element={<BossStaffManagementView />} />
         <Route path="teachers" element={<TeacherControlView />} />
         <Route path="schools" element={<BossSchoolsCommissionView />} />
         <Route path="payments" element={<BossPayments />} />
+        <Route path="exchanges" element={<ExchangeQueue />} />
         <Route path="view-as" element={<BossViewAsView />} />
         <Route path="size-charts" element={<BossSizeChartsView />} />
         <Route path="school-requests" element={<SchoolRequestsReview />} />

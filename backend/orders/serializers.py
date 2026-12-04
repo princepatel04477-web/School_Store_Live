@@ -178,6 +178,7 @@ class OrderListSerializer(serializers.ModelSerializer):
         fields = (
             "id",
             "order_number",
+            "student",
             "student_name",
             "student_gr",
             "school_code",
@@ -257,6 +258,33 @@ class OrderDetailSerializer(serializers.ModelSerializer):
         if last and last.status == PaymentAttempt.Status.FAILED:
             return last.error_reason or last.error_code or "Payment attempt failed"
         return None
+
+
+class ParentOrderStatusEventSerializer(OrderStatusEventSerializer):
+    class Meta(OrderStatusEventSerializer.Meta):
+        fields = ("status", "timestamp")
+        read_only_fields = fields
+
+
+class ParentOrderDetailSerializer(OrderDetailSerializer):
+    status_events = ParentOrderStatusEventSerializer(many=True, read_only=True)
+    tracking = serializers.SerializerMethodField()
+
+    class Meta(OrderDetailSerializer.Meta):
+        fields = (
+            "id", "order_number", "student", "student_name", "school_name", "status", "payment_view",
+            "payment_status", "fulfillment_type", "payment_method", "subtotal", "total",
+            "items", "status_events", "tracking", "created_at", "updated_at",
+        )
+        read_only_fields = fields
+
+    def get_tracking(self, order):
+        if order.fulfillment_type != Order.FulfillmentType.HOME_DELIVERY:
+            return None
+        shipment = getattr(order, "shipment", None)
+        if shipment is None:
+            return None
+        return {"article_number": shipment.article_number, "booked_at": shipment.booked_at}
 
 
 class OrderFitInputSerializer(serializers.Serializer):

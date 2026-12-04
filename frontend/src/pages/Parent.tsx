@@ -18,6 +18,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import '../components/photoConsent.css';
 import type { Fit } from '../data/fit';
 import { LIVE_CATEGORIES } from '../data/liveCategories';
+import { ParentOrderDetail } from './ParentOrderDetail';
+import ParentExchange from './ParentExchange';
 
 interface StudentDetail {
   id: string;
@@ -37,6 +39,8 @@ export default function Parent() {
       <Routes>
         <Route index element={<Dashboard />} />
         <Route path="orders" element={<Orders />} />
+        <Route path="orders/:orderId" element={<ParentOrderDetail />} />
+        <Route path="orders/:orderId/exchange" element={<ParentExchange />} />
       </Routes>
     </Shell>
   );
@@ -497,6 +501,18 @@ function Orders() {
               onCod={() => void act(o, 'cod')} />
 
             <Timeline order={o} />
+            <Link className="text-button" to={'/parent/orders/' + o.id}>{t('tracking.details')}</Link>
+            {o.status === 'DELIVERED' && (
+              <div style={{ marginTop: '0.75rem' }}>
+                <Link
+                  to={`/parent/orders/${o.id}/exchange`}
+                  className="text-button"
+                  style={{ fontSize: '0.8125rem' }}
+                >
+                  {t('exchange.changeSize')} &rarr;
+                </Link>
+              </div>
+            )}
             <FitFeedbackPrompt
               orderId={o.id}
               orderStatus={o.status}

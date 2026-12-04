@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from common.pagination import BoundedCursorPagination
 from common.permissions import RoleScopedPermission
 from common.scoping import ScopedQuerysetMixin
+from .fulfilment import MANAGED_STATUSES
 from .models import Order, OrderStatusEvent, PaymentAttempt
 from .payment import RazorpayGateway
 from .payment_view import MINIMUM_HOLD, check_provider, matching_captures, payment_view, reconcile_order
@@ -20,6 +21,7 @@ from .serializers import (
     OrderDetailSerializer,
     OrderListSerializer,
     OrderQuoteSerializer,
+    ParentOrderDetailSerializer,
 )
 
 
@@ -59,7 +61,9 @@ class OrderViewSet(ScopedQuerysetMixin, viewsets.ModelViewSet):
                     parent_id=self.request.user.pk, payment_method=Order.PaymentMethod.ONLINE,
                 ).exclude(status=Order.Status.CANCELLED).exclude(Exists(matching_captures()))
         if self.action == "retrieve":
-            qs = qs.prefetch_related("items__variant__product", "status_events", "payment_attempts", "payment_reviews")
+            qs = qs.select_related("shipment").prefetch_related(
+                "items__variant__product", "status_events", "payment_attempts", "payment_reviews",
+            )
 
         status_param = self.request.query_params.get("status")
         school_param = self.request.query_param = self.request.query_params.get("school")
@@ -92,8 +96,11 @@ class OrderViewSet(ScopedQuerysetMixin, viewsets.ModelViewSet):
         if self.action == "create":
             return OrderCreateSerializer
         if self.action == "retrieve":
-            return OrderDetailSerializer
+            return self.detail_serializer()
         return OrderListSerializer
+
+    def detail_serializer(self):
+        return ParentOrderDetailSerializer if self.request.user.role == "PARENT" else OrderDetailSerializer
 
     @action(detail=False, methods=["post"], url_path="quote")
     def quote(self, request):
@@ -115,7 +122,7 @@ class OrderViewSet(ScopedQuerysetMixin, viewsets.ModelViewSet):
             .get(pk=order.pk)
         )
         return Response(
-            OrderDetailSerializer(order).data,
+            self.detail_serializer()(order).data,
             status=status.HTTP_201_CREATED,
         )
 
@@ -286,6 +293,9 @@ class OrderViewSet(ScopedQuerysetMixin, viewsets.ModelViewSet):
             can_move, reason = can_transition_order(target_orders[0], new_status)
             if not can_move:
                 raise ValidationError({"status": [reason]})
+
+        if new_status in MANAGED_STATUSES:
+            raise ValidationError({"status": ["Use the fulfilment workflow to update this status."]})
 
         return new_status, change_order_status(queryset, new_status, user, note)
 
