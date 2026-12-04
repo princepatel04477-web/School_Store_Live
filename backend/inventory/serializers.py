@@ -171,3 +171,33 @@ class BulkStockReceiptSerializer(serializers.Serializer):
             )
             for variant in variants
         ]
+
+
+class ReceiptLineSerializer(serializers.Serializer):
+    variant = serializers.UUIDField()
+    quantity = serializers.IntegerField(min_value=1, max_value=2147483647)
+
+
+class ProductReceiptSerializer(serializers.Serializer):
+    city = serializers.UUIDField(required=False)
+    scope = serializers.ChoiceField(choices=("india", "city"), default="city")
+    lines = ReceiptLineSerializer(many=True, allow_empty=False, max_length=100)
+
+    def create(self, validated_data):
+        location = validated_data.copy()
+        lines = sorted(location.pop("lines"), key=lambda line: line["variant"])
+        if len({line["variant"] for line in lines}) != len(lines):
+            raise serializers.ValidationError({"detail": "Enter each size only once."})
+        movements = []
+        for line in lines:
+            movement = StockMovementCreateSerializer(
+                context=self.context,
+                data={**location, "variant": line["variant"], "quantity_change": line["quantity"],
+                      "reason": StockMovement.Reason.RESTOCK},
+            )
+            movement.is_valid(raise_exception=True)
+            variant = movement.validated_data["variant"]
+            if not variant.active or not variant.product.active:
+                raise serializers.ValidationError({"detail": "Choose active products and sizes."})
+            movements.append(movement.save())
+        return movements

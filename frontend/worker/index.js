@@ -854,6 +854,7 @@ async function adminToSupabase(request, env, url) {
 const STOCK_BAL_GET_PATH = /^\/api\/stock-balances\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/$/;
 const STOCK_WRITE_PATHS = {
   '/api/stock-movements/': 'stock_movement_create',
+  '/api/stock-movements/product-receipt/': 'stock_product_receipt',
   '/api/stock-movements/bulk-receipt/': 'stock_movement_bulk_receipt',
 };
 
@@ -1156,7 +1157,7 @@ export default {
     // Retailer endpoints (/api/retail/...) live on Cloudflare Showcase (D1 + KV).
     const isRetail = url.pathname.startsWith('/api/retail/');
     const isAuth = url.pathname === '/api/auth/token/' || url.pathname === '/api/auth/token/refresh/' || url.pathname === '/api/auth/me/';
-    const isStoreTransaction = /^\/api\/(auth\/otp|orders|payments)(\/|$)/.test(url.pathname);
+    const isStoreTransaction = url.pathname === '/api/stock-movements/product-receipt/' || /^\/api\/(auth\/otp|orders|payments)(\/|$)/.test(url.pathname);
     const isPublicRetail = url.pathname.startsWith('/api/public/schools/') || url.pathname.startsWith('/api/public/mockups/');
 
     if (url.pathname.startsWith('/api/public/')) {

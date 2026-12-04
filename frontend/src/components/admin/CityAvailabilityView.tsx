@@ -39,6 +39,10 @@ export function CityAvailabilityView() {
   const canManageIndia = user?.role === 'BOSS';
   const isCityAdmin = user?.role === 'ADMIN' && Boolean(user?.city);
   const [selectedCityId, setSelectedCityId] = useState<string>('');
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [batchSearch, setBatchSearch] = useState('');
+  const [batchUnits, setBatchUnits] = useState<Record<string, string>>({});
+  const [batchSuccess, setBatchSuccess] = useState('');
   const [receiptProduct, setReceiptProduct] = useState<ProductStockGroup | null>(null);
   const [receiptSizes, setReceiptSizes] = useState<string[]>([]);
   const [receiptQuantity, setReceiptQuantity] = useState('');
@@ -309,6 +313,21 @@ export function CityAvailabilityView() {
     },
   });
 
+  const batchLines = Object.entries(batchUnits)
+    .filter(([, units]) => units !== '')
+    .map(([variant, units]) => ({ variant, quantity: Number(units) }));
+  const validBatch = batchLines.length > 0 && batchLines.length <= 100 &&
+    batchLines.every(({ quantity }) => Number.isInteger(quantity) && quantity > 0 && quantity <= 2147483647);
+  const batchMutation = useMutation({
+    mutationFn: () => portalApi.receiveProductStock(batchLines, stockLocation),
+    onSuccess: ({ count }) => {
+      setBatchSuccess(`Added stock for ${count} selected sizes in ${inventoryLocation}.`);
+      setBatchOpen(false);
+      queryClient.invalidateQueries({ queryKey: ['portal-stock-balances'] });
+      queryClient.invalidateQueries({ queryKey: ['store', 'products'] });
+    },
+  });
+
   const receiptMutation = useMutation({
     mutationFn: () => portalApi.receiveIndiaStock(receiptSizes, Number(receiptQuantity)),
     onSuccess: () => {
@@ -346,6 +365,7 @@ export function CityAvailabilityView() {
       </div>
 
       <div className="portal-card">
+        {batchSuccess && <p role="status">{batchSuccess}</p>}
         {/* Filters and Controls */}
         <div className="portal-filters-row">
           {/* City Selector */}
@@ -379,6 +399,15 @@ export function CityAvailabilityView() {
               </select>
             )}
           </div>
+
+          <button type="button" className="portal-btn portal-btn-primary" disabled={!activeCityId || !productGroups.length}
+            onClick={() => {
+              batchMutation.reset();
+              setBatchUnits({});
+              setBatchSearch('');
+              setBatchSuccess('');
+              setBatchOpen(true);
+            }}>Add stock to multiple products</button>
 
           <div className="portal-search-box">
             <Search width={16} height={16} className="portal-search-icon" />
@@ -770,6 +799,54 @@ export function CityAvailabilityView() {
           </div>
         )}
       </div>
+
+      {batchOpen && (
+        <div className="portal-modal-backdrop">
+          <form className="portal-modal" role="dialog" aria-modal="true" aria-labelledby="batch-stock-title"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (validBatch && !batchMutation.isPending) batchMutation.mutate();
+            }}>
+            <div className="portal-modal-header">
+              <h2 id="batch-stock-title" className="portal-modal-title">Add stock · {inventoryLocation}</h2>
+            </div>
+            <div className="portal-modal-body">
+              <p>Enter units beside each size you received. Leave other sizes blank.</p>
+              <input className="portal-form-input" type="search" aria-label="Find products in this stock receipt"
+                placeholder="Find a product, school or SKU" value={batchSearch}
+                onChange={(event) => setBatchSearch(event.target.value)} />
+              {productGroups.filter(group => group.active && group.variants.some(v => v.active) &&
+                [group.productName, group.schoolName, ...group.variants.map(v => v.sku)].join(' ')
+                  .toLowerCase().includes(batchSearch.trim().toLowerCase())).map(group => (
+                <fieldset key={group.productId} disabled={batchMutation.isPending}>
+                  <legend>{group.productName}{group.schoolName && ` · ${group.schoolName}`}</legend>
+                  {group.variants.filter(v => v.active).map(v => (
+                    <label key={v.variantId} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, margin: '6px 0' }}>
+                      <span>Size {v.size} · {v.stockQuantity} on hand</span>
+                      <input className="portal-form-input" style={{ width: '6rem' }} type="number" inputMode="numeric"
+                        aria-label={`Units to add for ${group.productName}, size ${v.size}`} min={1} max={2147483647} step={1}
+                        value={batchUnits[v.variantId] ?? ''} onChange={(event) => {
+                          const units = event.target.value;
+                          setBatchUnits(previous => ({ ...previous, [v.variantId]: units }));
+                        }} />
+                    </label>
+                  ))}
+                </fieldset>
+              ))}
+              <p aria-live="polite">{batchLines.length} sizes selected · {batchLines.reduce((sum, line) => sum + line.quantity, 0)} units</p>
+              {batchLines.length > 100 && <p role="alert">Choose up to 100 sizes per receipt.</p>}
+              {batchMutation.error && <p className="portal-alert-error" role="alert">{batchMutation.error.message}</p>}
+            </div>
+            <div className="portal-modal-footer">
+              <button type="button" className="portal-btn portal-btn-secondary" disabled={batchMutation.isPending}
+                onClick={() => setBatchOpen(false)}>Cancel</button>
+              <button type="submit" className="portal-btn portal-btn-primary" disabled={!validBatch || batchMutation.isPending}>
+                {batchMutation.isPending ? 'Saving…' : 'Add stock'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Restock / Adjust Stock Modal */}
       {receiptProduct && (

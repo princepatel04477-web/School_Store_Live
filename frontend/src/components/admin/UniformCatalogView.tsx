@@ -1,4 +1,4 @@
-import { useState, useMemo, type FormEvent, type ChangeEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ChangeEvent } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { portalApi, allPages, type PortalProduct, type PortalVariant, type CitySchool } from '../../api';
 import { Search, Plus, X, Camera, RefreshCw } from '../ui/icons';
@@ -123,6 +123,14 @@ export function UniformCatalogView() {
   // Form errors
   const [formError, setFormError] = useState('');
   const [formSuccess, setFormSuccess] = useState('');
+  const [actionError, setActionError] = useState<{ message: string; productId?: string } | null>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    };
+  }, []);
 
   // Size Variant State
   const [newSizeName, setNewSizeName] = useState('');
@@ -305,7 +313,8 @@ export function UniformCatalogView() {
         return;
       }
       setFormSuccess(editingProduct ? 'Product updated successfully.' : 'Product created successfully.');
-      setTimeout(() => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = setTimeout(() => {
         setItemModalOpen(false);
         setFormSuccess('');
       }, 600);
@@ -368,13 +377,20 @@ export function UniformCatalogView() {
   const deleteProductMutation = useMutation({
     mutationFn: (productId: string) => portalApi.deleteProduct(productId),
     onSuccess: () => {
+      setActionError(null);
       queryClient.invalidateQueries({ queryKey: ['portal-products'] });
       queryClient.invalidateQueries({ queryKey: ['portal-products-stock'] });
       queryClient.invalidateQueries({ queryKey: ['portal-stock-balances'] });
       queryClient.invalidateQueries({ queryKey: ['store', 'products'] });
     },
-    onError: (err: any) => {
-      alert(err instanceof Error ? err.message : 'Failed to delete uniform item.');
+    onError: (err: any, productId: string) => {
+      const msg = err instanceof Error ? err.message : 'Failed to delete uniform item.';
+      if (itemModalOpen && !msg.toLowerCase().includes('deactivate')) {
+        setFormError(msg);
+      } else {
+        setItemModalOpen(false);
+        setActionError({ message: msg, productId });
+      }
     },
   });
 
@@ -382,18 +398,20 @@ export function UniformCatalogView() {
     mutationFn: ({ productId, active }: { productId: string; active: boolean }) =>
       portalApi.updateProduct(productId, { active }),
     onSuccess: () => {
+      setActionError(null);
       queryClient.invalidateQueries({ queryKey: ['portal-products'] });
       queryClient.invalidateQueries({ queryKey: ['portal-products-stock'] });
       queryClient.invalidateQueries({ queryKey: ['store', 'products'] });
     },
     onError: (err: any) => {
-      alert(err instanceof Error ? err.message : 'Failed to update listing status.');
+      setActionError({ message: err instanceof Error ? err.message : 'Failed to update listing status.' });
     },
   });
 
   const deleteVariantMutation = useMutation({
     mutationFn: (variantId: string) => portalApi.deleteVariant(variantId),
     onSuccess: (_, variantId) => {
+      setSizeError('');
       if (managingSizesProduct) {
         setManagingSizesProduct({
           ...managingSizesProduct,
@@ -404,7 +422,7 @@ export function UniformCatalogView() {
       queryClient.invalidateQueries({ queryKey: ['portal-stock-balances'] });
     },
     onError: (err: any) => {
-      alert(err instanceof Error ? err.message : 'Failed to delete variant.');
+      setSizeError(err instanceof Error ? err.message : 'Failed to delete variant.');
     },
   });
 
@@ -424,6 +442,48 @@ export function UniformCatalogView() {
       </div>
 
       <div className="portal-card">
+        {actionError && (
+          <div
+            className="portal-alert-error"
+            role="alert"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '12px',
+              flexWrap: 'wrap',
+              marginBottom: '14px',
+            }}
+          >
+            <span>{actionError.message}</span>
+            <div style={{ display: 'inline-flex', gap: '8px', alignItems: 'center' }}>
+              {actionError.productId &&
+                actionError.message.toLowerCase().includes('deactivate') && (
+                  <button
+                    type="button"
+                    className="portal-btn portal-btn-secondary portal-btn-sm"
+                    disabled={productActivityMutation.isPending}
+                    onClick={() =>
+                      productActivityMutation.mutate({
+                        productId: actionError.productId!,
+                        active: false,
+                      })
+                    }
+                  >
+                    {productActivityMutation.isPending ? 'Deactivating...' : 'Deactivate instead'}
+                  </button>
+                )}
+              <button
+                type="button"
+                className="portal-btn portal-btn-secondary portal-btn-sm"
+                onClick={() => setActionError(null)}
+                aria-label="Dismiss error"
+              >
+                <X width={14} height={14} />
+              </button>
+            </div>
+          </div>
+        )}
         {/* Filters */}
         <div className="portal-filters-row">
           <div className="portal-search-box">

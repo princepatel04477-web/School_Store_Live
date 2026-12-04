@@ -467,4 +467,41 @@ describe('Uniform Portal Frontend Tests', () => {
     // Each item once, not page 1 repeated.
     expect(screen.getAllByText('Item 1').length).toBeLessThanOrEqual(2);
   });
+
+  it('shows in-page error banner with Deactivate instead when deleteProduct is blocked by history', async () => {
+    mockUser.current = { id: 'boss-123', username: 'test_boss', role: 'BOSS' };
+    vi.spyOn(portalApi, 'categories').mockResolvedValue({ results: [], next: null, previous: null } as any);
+    vi.spyOn(portalApi, 'schools').mockResolvedValue({ results: [], next: null, previous: null } as any);
+    vi.spyOn(portalApi, 'products').mockResolvedValue({
+      results: [
+        {
+          id: 'prod-protected',
+          name: 'Protected Blazer',
+          selling_price: '599.00',
+          active: true,
+          category: 'cat-1',
+          gender: 'unisex',
+          variants: [],
+          images: [],
+        },
+      ],
+      next: null,
+      previous: null,
+    } as any);
+
+    const msg = 'This listing has order or inventory records. Deactivate it to preserve its history.';
+    vi.spyOn(portalApi, 'deleteProduct').mockRejectedValue(new Error(msg));
+    const updateSpy = vi.spyOn(portalApi, 'updateProduct').mockResolvedValue({ id: 'prod-protected', active: false } as any);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+    renderWithProviders(<UniformCatalogView />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /^Delete$/i }));
+    expect(await screen.findByText(msg)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Deactivate instead/i }));
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith('prod-protected', { active: false });
+    });
+  });
 });

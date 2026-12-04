@@ -905,6 +905,10 @@ export const portalApi = {
   deleteVariant: (id: string) => api<void>(`/variants/${id}/`, { method: 'DELETE' }),
   categories: () => api<Page<PortalCategory>>('/categories/?page_size=50'),
   stockBalances: (p: Record<string, string> = {}) => api<Page<StockBalance>>(`/stock-balances/?${new URLSearchParams(p)}`),
+  receiveProductStock: (lines: { variant: string; quantity: number }[], location: { city: string } | { scope: 'india' }) =>
+    api<{ count: number }>('/stock-movements/product-receipt/', {
+      method: 'POST', body: JSON.stringify({ ...location, lines }),
+    }),
   receiveIndiaStock: (variants: string[], quantityPerSize: number) =>
     api<StockMovement[]>('/stock-movements/bulk-receipt/', {
       method: 'POST',

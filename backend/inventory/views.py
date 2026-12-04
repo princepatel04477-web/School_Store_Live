@@ -1,3 +1,4 @@
+from django.db import transaction
 from rest_framework import mixins, status, viewsets
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
@@ -11,6 +12,7 @@ from .models import StockBalance, StockMovement
 from .services import INDIA_STOCK_ID
 from .serializers import (
     BulkStockReceiptSerializer,
+    ProductReceiptSerializer,
     StockBalanceSerializer,
     StockMovementCreateSerializer,
     StockMovementSerializer,
@@ -132,6 +134,17 @@ class StockMovementViewSet(
                 status=status.HTTP_400_BAD_REQUEST,
             )
         return Response(StockMovementSerializer(movements, many=True).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=False, methods=["post"], url_path="product-receipt")
+    @transaction.atomic
+    def product_receipt(self, request):
+        receipt = ProductReceiptSerializer(data=request.data, context=self.get_serializer_context())
+        try:
+            receipt.is_valid(raise_exception=True)
+            movements = receipt.save()
+        except ValidationError as exc:
+            raise ValidationError({"detail": _first_message(exc.detail) or "Check the selected sizes and quantities."}) from exc
+        return Response({"count": len(movements)}, status=status.HTTP_201_CREATED)
 
     def perform_create(self, serializer):
         serializer.save()

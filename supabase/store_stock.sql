@@ -459,6 +459,45 @@ BEGIN
   ));
 END $$;
 
+-- Delegate each line to the same scoped stock-in operation as the single-size form.
+CREATE OR REPLACE FUNCTION store_pay.stock_product_receipt(p_data jsonb DEFAULT '{}') RETURNS json
+LANGUAGE plpgsql AS $$
+DECLARE
+  gate json := store_pay._roles_gate(store_pay._caller(), ARRAY['BOSS', 'ADMIN']);
+  line jsonb;
+  result json;
+  ids uuid[] := ARRAY[]::uuid[];
+  variant_id uuid;
+BEGIN
+  IF gate IS NOT NULL THEN RETURN gate; END IF;
+  IF jsonb_typeof(p_data -> 'lines') IS DISTINCT FROM 'array' THEN RETURN store_pay._to_django(); END IF;
+  IF jsonb_array_length(p_data -> 'lines') NOT BETWEEN 1 AND 100 THEN RETURN store_pay._to_django(); END IF;
+  FOR line IN SELECT value FROM jsonb_array_elements(p_data -> 'lines') ORDER BY lower(value ->> 'variant') LOOP
+    IF NOT store_pay._uuid_ok(line -> 'variant') OR NOT store_pay._int_ok(line -> 'quantity', 1, 2147483647) THEN
+      result := store_pay._to_django();
+      RAISE EXCEPTION USING ERRCODE = 'P5101';
+    END IF;
+    variant_id := (line ->> 'variant')::uuid;
+    IF variant_id = ANY(ids) OR NOT EXISTS (
+      SELECT 1 FROM public.catalog_productvariant v JOIN public.catalog_product p ON p.id = v.product_id
+      WHERE v.id = variant_id AND v.active AND p.active
+    ) THEN
+      result := store_pay._ret(400, jsonb_build_object('detail', 'Choose active products and sizes, each size only once.'));
+      RAISE EXCEPTION USING ERRCODE = 'P5101';
+    END IF;
+    ids := array_append(ids, variant_id);
+    result := store_pay.stock_movement_create(
+      jsonb_strip_nulls(jsonb_build_object('scope', p_data -> 'scope', 'city', p_data -> 'city',
+        'variant', variant_id, 'quantity_change', line -> 'quantity', 'reason', 'RESTOCK'))
+    );
+    IF (result ->> 'status')::int <> 201 THEN RAISE EXCEPTION USING ERRCODE = 'P5101'; END IF;
+  END LOOP;
+  RETURN store_pay._ret(201, jsonb_build_object('count', cardinality(ids)));
+EXCEPTION WHEN SQLSTATE 'P5101' THEN
+  -- A refused line rolls back earlier balance updates and movements in this block.
+  RETURN result;
+END $$;
+
 CREATE OR REPLACE FUNCTION store_pay.stock_movement_bulk_receipt(p_data jsonb DEFAULT '{}') RETURNS json
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -550,6 +589,7 @@ BEGIN
       ['stock_balance_get', 'id text DEFAULT ''''', 'id', 'text', 'STABLE'],
       ['stock_movement_list', 'filters jsonb DEFAULT ''{}'', base text DEFAULT '''', cursor text DEFAULT '''', page_size text DEFAULT ''''', 'filters, base, cursor, page_size', 'jsonb, text, text, text', 'STABLE'],
       ['stock_movement_create', 'data jsonb DEFAULT ''{}''', 'data', 'jsonb', 'VOLATILE'],
+      ['stock_product_receipt', 'data jsonb DEFAULT ''{}''', 'data', 'jsonb', 'VOLATILE'],
       ['stock_movement_bulk_receipt', 'data jsonb DEFAULT ''{}''', 'data', 'jsonb', 'VOLATILE']] LOOP
     EXECUTE format('CREATE OR REPLACE FUNCTION store_api.%1$s(%2$s) RETURNS json LANGUAGE sql %5$s SECURITY DEFINER '
                    'SET search_path = store_pay, public, pg_temp AS %3$L',
