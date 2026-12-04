@@ -268,6 +268,15 @@ export function ExchangeQueue({ readOnly = false, schoolId, cityId }: ExchangeQu
                             Set Window
                           </button>
                         )}
+                        {req.can_set_handover && (
+                          <button
+                            type="button"
+                            className="exchange-action-btn"
+                            onClick={() => openActionModal(req, 'SET_HANDOVER')}
+                          >
+                            Set Handover
+                          </button>
+                        )}
                         {req.can_receive && (
                           <button
                             type="button"
