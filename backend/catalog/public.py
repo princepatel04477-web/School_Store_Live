@@ -34,6 +34,13 @@ from schools.models import City, Grade, School, SchoolBranch
 class PublicCatalogThrottle(AnonRateThrottle):
     scope = "public_catalog"
 
+    def allow_request(self, request, view):
+        try:
+            return super().allow_request(request, view)
+        except Exception:
+            # Fail open on cache/Redis outage so parents can still browse the catalogue.
+            return True
+
 
 class PublicSchoolListView(APIView):
     """

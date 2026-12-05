@@ -1,4 +1,7 @@
-from django.db import transaction
+import hashlib
+import json
+
+from django.db import IntegrityError, transaction
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 
@@ -6,7 +9,7 @@ from catalog.models import ProductVariant
 from orders.models import Order
 from schools.models import City
 
-from .models import StockBalance, StockMovement
+from .models import StockBalance, StockMovement, StockReceipt
 from .services import INDIA_STOCK_ID, InsufficientStockError, apply_stock_movement, india_stock_city
 
 
@@ -173,6 +176,10 @@ class BulkStockReceiptSerializer(serializers.Serializer):
         ]
 
 
+class ReceiptConflictError(Exception):
+    """Raised when a receipt_id is reused with different line contents or location."""
+
+
 class ReceiptLineSerializer(serializers.Serializer):
     variant = serializers.UUIDField()
     quantity = serializers.IntegerField(min_value=1, max_value=2147483647)
@@ -181,13 +188,41 @@ class ReceiptLineSerializer(serializers.Serializer):
 class ProductReceiptSerializer(serializers.Serializer):
     city = serializers.UUIDField(required=False)
     scope = serializers.ChoiceField(choices=("india", "city"), default="city")
+    receipt_id = serializers.CharField(max_length=128, required=False, allow_blank=True, default="")
     lines = ReceiptLineSerializer(many=True, allow_empty=False, max_length=100)
+
+    @staticmethod
+    def _canonical_hash(scope: str, city_id, lines: list[dict]) -> str:
+        payload = {
+            "scope": scope,
+            "city": str(city_id) if city_id else "",
+            "lines": [
+                {"variant": str(line["variant"]), "quantity": int(line["quantity"])}
+                for line in sorted(lines, key=lambda item: str(item["variant"]))
+            ],
+        }
+        return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
     def create(self, validated_data):
         location = validated_data.copy()
+        receipt_id = (location.pop("receipt_id", "") or "").strip()
         lines = sorted(location.pop("lines"), key=lambda line: line["variant"])
         if len({line["variant"] for line in lines}) != len(lines):
             raise serializers.ValidationError({"detail": "Enter each size only once."})
+
+        scope = location.get("scope", "city")
+        city_id = location.get("city")
+        request_hash = self._canonical_hash(scope, city_id, lines)
+
+        if receipt_id:
+            existing = StockReceipt.objects.select_for_update().filter(receipt_id=receipt_id).first()
+            if existing is not None:
+                if existing.request_hash != request_hash:
+                    raise ReceiptConflictError("This receipt ID was already used for different stock lines.")
+                self.replayed = True
+                self.receipt_id = existing.receipt_id
+                return [None] * existing.movement_count
+
         movements = []
         for line in lines:
             movement = StockMovementCreateSerializer(
@@ -200,4 +235,29 @@ class ProductReceiptSerializer(serializers.Serializer):
             if not variant.active or not variant.product.active:
                 raise serializers.ValidationError({"detail": "Choose active products and sizes."})
             movements.append(movement.save())
+
+        if receipt_id:
+            request = self.context.get("request")
+            actor = request.user if request else None
+            resolved_city_id = movements[0].city_id if movements else city_id
+            try:
+                with transaction.atomic():
+                    StockReceipt.objects.create(
+                        receipt_id=receipt_id,
+                        request_hash=request_hash,
+                        scope=scope,
+                        city_id=resolved_city_id,
+                        movement_count=len(movements),
+                        created_by=actor,
+                    )
+            except IntegrityError as exc:
+                existing = StockReceipt.objects.filter(receipt_id=receipt_id).first()
+                if existing and existing.request_hash == request_hash:
+                    self.replayed = True
+                    self.receipt_id = existing.receipt_id
+                    return [None] * existing.movement_count
+                raise ReceiptConflictError("This receipt ID was already used for different stock lines.") from exc
+
+        self.replayed = False
+        self.receipt_id = receipt_id
         return movements

@@ -149,3 +149,31 @@ class StockMovement(UUIDModel):
     def __str__(self) -> str:
         sign = "+" if self.quantity_change >= 0 else ""
         return f"{self.city.code} · {self.variant.sku}: {sign}{self.quantity_change} ({self.reason})"
+
+
+class StockReceipt(UUIDModel):
+    """Idempotency ledger for multi-product stock receipts (`POST /api/stock-movements/product-receipt/`)."""
+
+    receipt_id = models.CharField(max_length=128, unique=True)
+    request_hash = models.CharField(max_length=64)
+    scope = models.CharField(max_length=16, default="city")
+    city = models.ForeignKey(
+        "schools.City",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="stock_receipts",
+    )
+    movement_count = models.PositiveIntegerField()
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="stock_receipts",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        return f"Receipt {self.receipt_id} ({self.movement_count} lines)"

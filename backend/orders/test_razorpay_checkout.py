@@ -1086,13 +1086,29 @@ class PackingRuleTests(RazorpayTestBase):
         client = APIClient()
         client.credentials(HTTP_AUTHORIZATION=f"Bearer {build_tokens_for_user(self.city_admin)['access']}")
 
-        # 1. Paid online order
+        # 1. Paid online order: direct PATCH to PACKED is blocked by Day 3 MANAGED_STATUSES;
+        # fulfilment workflow moves CONFIRMED -> PROCESSING (claim) -> PACKED (pack) -> DISPATCHED (handover).
         paid_order = self.make_order(
             payment_status=Order.PaymentStatus.PAID, status=Order.Status.CONFIRMED, payment_method=Order.PaymentMethod.ONLINE
         )
-        res_pack = client.patch(f"/api/orders/{paid_order.pk}/", {"status": Order.Status.PACKED}, format="json")
+        res_direct = client.patch(f"/api/orders/{paid_order.pk}/", {"status": Order.Status.PACKED}, format="json")
+        self.assertEqual(res_direct.status_code, 400, res_direct.json())
+        res_claim = client.post(f"/api/fulfilment/{paid_order.pk}/claim/", {}, format="json")
+        self.assertEqual(res_claim.status_code, 200, res_claim.json())
+        for item_id in paid_order.items.values_list("pk", flat=True):
+            res_confirm = client.post(
+                f"/api/fulfilment/{paid_order.pk}/confirm/",
+                {"item_id": str(item_id), "confirmed": True},
+                format="json",
+            )
+            self.assertEqual(res_confirm.status_code, 200, res_confirm.json())
+        res_pack = client.post(f"/api/fulfilment/{paid_order.pk}/pack/", {}, format="json")
         self.assertEqual(res_pack.status_code, 200, res_pack.json())
-        res_disp = client.patch(f"/api/orders/{paid_order.pk}/", {"status": Order.Status.DISPATCHED}, format="json")
+        res_disp = client.post(
+            f"/api/fulfilment/{paid_order.pk}/handover/",
+            {"article_number": "EG999000111IN", "receipt_confirmed": True},
+            format="json",
+        )
         self.assertEqual(res_disp.status_code, 200, res_disp.json())
 
         # 2. COD order can move forward as today

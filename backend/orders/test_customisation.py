@@ -432,6 +432,7 @@ class CustomisationEndToEndTests(TestCase):
             "/api/orders/",
             {
                 "idempotency_key": "idem-1",
+                "payment_method": "COD",
                 "student": str(self.student.id),
                 "items": [
                     {
@@ -466,6 +467,7 @@ class CustomisationEndToEndTests(TestCase):
             "/api/orders/",
             {
                 "idempotency_key": "idem-notebook-order",
+                "payment_method": "COD",
                 "student": str(self.student.id),
                 "items": [
                     {
@@ -512,6 +514,7 @@ class CustomisationEndToEndTests(TestCase):
             "/api/orders/",
             {
                 "idempotency_key": "idem-idcard-order",
+                "payment_method": "COD",
                 "student": str(self.student.id),
                 "items": [
                     {

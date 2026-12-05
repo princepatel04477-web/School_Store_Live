@@ -1,5 +1,9 @@
+import logging
+
 from django.db import transaction
 from rest_framework import mixins, status, viewsets
+
+logger = logging.getLogger(__name__)
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.decorators import action
@@ -13,6 +17,7 @@ from .services import INDIA_STOCK_ID
 from .serializers import (
     BulkStockReceiptSerializer,
     ProductReceiptSerializer,
+    ReceiptConflictError,
     StockBalanceSerializer,
     StockMovementCreateSerializer,
     StockMovementSerializer,
@@ -138,13 +143,38 @@ class StockMovementViewSet(
     @action(detail=False, methods=["post"], url_path="product-receipt")
     @transaction.atomic
     def product_receipt(self, request):
-        receipt = ProductReceiptSerializer(data=request.data, context=self.get_serializer_context())
+        payload = request.data.copy() if hasattr(request.data, "copy") else dict(request.data)
+        if not payload.get("receipt_id"):
+            header_key = (request.headers.get("Idempotency-Key") or "").strip()
+            if header_key:
+                payload["receipt_id"] = header_key
+        receipt = ProductReceiptSerializer(data=payload, context=self.get_serializer_context())
         try:
             receipt.is_valid(raise_exception=True)
             movements = receipt.save()
+        except ReceiptConflictError as exc:
+            logger.warning(
+                "product_receipt conflict receipt_id=%s actor=%s",
+                payload.get("receipt_id", ""),
+                getattr(request.user, "pk", None),
+            )
+            return Response({"detail": str(exc)}, status=status.HTTP_409_CONFLICT)
         except ValidationError as exc:
             raise ValidationError({"detail": _first_message(exc.detail) or "Check the selected sizes and quantities."}) from exc
-        return Response({"count": len(movements)}, status=status.HTTP_201_CREATED)
+
+        replayed = bool(getattr(receipt, "replayed", False))
+        receipt_id = getattr(receipt, "receipt_id", "")
+        logger.info(
+            "product_receipt receipt_id=%s actor=%s count=%s replayed=%s",
+            receipt_id,
+            getattr(request.user, "pk", None),
+            len(movements),
+            replayed,
+        )
+        return Response(
+            {"count": len(movements), "receipt_id": receipt_id, "replayed": replayed},
+            status=status.HTTP_200_OK if replayed else status.HTTP_201_CREATED,
+        )
 
     def perform_create(self, serializer):
         serializer.save()

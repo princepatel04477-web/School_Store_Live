@@ -234,3 +234,87 @@ class StockMovementLedgerTests(TestCase):
         self.assertTrue(rows)
         self.assertEqual({row["variant_sku"] for row in rows}, {self.variant.sku})
         self.assertTrue(all(row["is_low_stock"] for row in rows))
+
+
+class ProductReceiptIdempotencyTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        call_command("seed_data")
+        cls.surat = City.objects.get(code="SUR")
+        cls.boss = User.objects.get(username="boss")
+        cls.v1, cls.v2 = list(ProductVariant.objects.filter(active=True, product__active=True).order_by("id")[:2])
+
+    def _client(self):
+        client = APIClient()
+        client.force_authenticate(user=self.boss)
+        return client
+
+    def _bal(self, variant):
+        obj = StockBalance.objects.filter(city=self.surat, variant=variant).first()
+        return obj.stock_quantity if obj else 0
+
+    def test_failed_second_line_rolls_back_valid_first_line(self):
+        b1_before = self._bal(self.v1)
+        inactive = ProductVariant.objects.create(
+            product=self.v2.product, sku="INACTIVE-TEST-SZ", size="99", active=False
+        )
+        res = self._client().post(
+            "/api/stock-movements/product-receipt/",
+            {
+                "scope": "city",
+                "city": str(self.surat.pk),
+                "receipt_id": "rcpt-rollback-001",
+                "lines": [
+                    {"variant": str(self.v1.pk), "quantity": 4},
+                    {"variant": str(inactive.pk), "quantity": 2},
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(self._bal(self.v1), b1_before)
+
+    def test_receipt_replay_conflict_and_intentional_repeat(self):
+        b1_before = self._bal(self.v1)
+        b2_before = self._bal(self.v2)
+        payload = {
+            "scope": "city",
+            "city": str(self.surat.pk),
+            "receipt_id": "rcpt-shipment-001",
+            "lines": [
+                {"variant": str(self.v1.pk), "quantity": 3},
+                {"variant": str(self.v2.pk), "quantity": 5},
+            ],
+        }
+        client = self._client()
+        r1 = client.post("/api/stock-movements/product-receipt/", payload, format="json")
+        self.assertEqual(r1.status_code, 201, r1.data)
+        self.assertFalse(r1.data["replayed"])
+        self.assertEqual(self._bal(self.v1), b1_before + 3)
+        self.assertEqual(self._bal(self.v2), b2_before + 5)
+
+        r2 = client.post("/api/stock-movements/product-receipt/", payload, format="json")
+        self.assertEqual(r2.status_code, 200, r2.data)
+        self.assertTrue(r2.data["replayed"])
+        self.assertEqual(self._bal(self.v1), b1_before + 3)
+        self.assertEqual(self._bal(self.v2), b2_before + 5)
+
+        bad_payload = {
+            **payload,
+            "lines": [
+                {"variant": str(self.v1.pk), "quantity": 9},
+                {"variant": str(self.v2.pk), "quantity": 5},
+            ],
+        }
+        r3 = client.post("/api/stock-movements/product-receipt/", bad_payload, format="json")
+        self.assertEqual(r3.status_code, 409, r3.data)
+        self.assertEqual(self._bal(self.v1), b1_before + 3)
+
+        r4 = client.post(
+            "/api/stock-movements/product-receipt/",
+            {**payload, "receipt_id": "rcpt-shipment-002"},
+            format="json",
+        )
+        self.assertEqual(r4.status_code, 201, r4.data)
+        self.assertEqual(self._bal(self.v1), b1_before + 6)
+        self.assertEqual(self.bal_v2 if False else self._bal(self.v2), b2_before + 10)

@@ -42,7 +42,12 @@ export function CityAvailabilityView() {
   const [batchOpen, setBatchOpen] = useState(false);
   const [batchSearch, setBatchSearch] = useState('');
   const [batchUnits, setBatchUnits] = useState<Record<string, string>>({});
+  const [batchReceiptId, setBatchReceiptId] = useState('');
   const [batchSuccess, setBatchSuccess] = useState('');
+  const nextReceiptId = () =>
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `rcpt-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const [receiptProduct, setReceiptProduct] = useState<ProductStockGroup | null>(null);
   const [receiptSizes, setReceiptSizes] = useState<string[]>([]);
   const [receiptQuantity, setReceiptQuantity] = useState('');
@@ -319,9 +324,10 @@ export function CityAvailabilityView() {
   const validBatch = batchLines.length > 0 && batchLines.length <= 100 &&
     batchLines.every(({ quantity }) => Number.isInteger(quantity) && quantity > 0 && quantity <= 2147483647);
   const batchMutation = useMutation({
-    mutationFn: () => portalApi.receiveProductStock(batchLines, stockLocation),
+    mutationFn: () => portalApi.receiveProductStock(batchLines, stockLocation, batchReceiptId || undefined),
     onSuccess: ({ count }) => {
       setBatchSuccess(`Added stock for ${count} selected sizes in ${inventoryLocation}.`);
+      setBatchReceiptId('');
       setBatchOpen(false);
       queryClient.invalidateQueries({ queryKey: ['portal-stock-balances'] });
       queryClient.invalidateQueries({ queryKey: ['store', 'products'] });
@@ -406,6 +412,7 @@ export function CityAvailabilityView() {
               setBatchUnits({});
               setBatchSearch('');
               setBatchSuccess('');
+              setBatchReceiptId(nextReceiptId());
               setBatchOpen(true);
             }}>Add stock to multiple products</button>
 
@@ -828,6 +835,7 @@ export function CityAvailabilityView() {
                         value={batchUnits[v.variantId] ?? ''} onChange={(event) => {
                           const units = event.target.value;
                           setBatchUnits(previous => ({ ...previous, [v.variantId]: units }));
+                          setBatchReceiptId(nextReceiptId());
                         }} />
                     </label>
                   ))}

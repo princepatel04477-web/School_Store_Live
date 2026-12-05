@@ -259,6 +259,7 @@ class PublicCatalogTests(TestCase):
                 {"variant": str(girl_pinafore_var.id), "quantity": 1},
             ],
             "fulfillment_type": "HOME_DELIVERY",
+            "payment_method": "COD",
         }
         res_order = client.post("/api/orders/", order_payload, format="json")
         self.assertEqual(res_order.status_code, 400)

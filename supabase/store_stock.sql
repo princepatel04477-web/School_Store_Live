@@ -459,19 +459,50 @@ BEGIN
   ));
 END $$;
 
--- Delegate each line to the same scoped stock-in operation as the single-size form.
+-- Delegate each line to the same scoped stock-in operation as the single-size form,
+-- enforcing receipt_id idempotency when provided.
 CREATE OR REPLACE FUNCTION store_pay.stock_product_receipt(p_data jsonb DEFAULT '{}') RETURNS json
 LANGUAGE plpgsql AS $$
 DECLARE
-  gate json := store_pay._roles_gate(store_pay._caller(), ARRAY['BOSS', 'ADMIN']);
+  u store_pay.caller := store_pay._caller();
+  gate json := store_pay._roles_gate(u, ARRAY['BOSS', 'ADMIN']);
   line jsonb;
   result json;
   ids uuid[] := ARRAY[]::uuid[];
   variant_id uuid;
+  v_receipt_id text := NULLIF(btrim(COALESCE(p_data ->> 'receipt_id', '')), '');
+  v_scope text := COALESCE(NULLIF(p_data ->> 'scope', ''), 'city');
+  v_city uuid := CASE WHEN store_pay._uuid_ok(p_data -> 'city') THEN (p_data ->> 'city')::uuid ELSE NULL END;
+  v_norm_lines jsonb;
+  v_hash text;
+  v_existing record;
 BEGIN
   IF gate IS NOT NULL THEN RETURN gate; END IF;
   IF jsonb_typeof(p_data -> 'lines') IS DISTINCT FROM 'array' THEN RETURN store_pay._to_django(); END IF;
   IF jsonb_array_length(p_data -> 'lines') NOT BETWEEN 1 AND 100 THEN RETURN store_pay._to_django(); END IF;
+
+  SELECT jsonb_agg(jsonb_build_object('variant', lower(value ->> 'variant'), 'quantity', (value ->> 'quantity')::int) ORDER BY lower(value ->> 'variant'))
+  INTO v_norm_lines
+  FROM jsonb_array_elements(p_data -> 'lines');
+
+  v_hash := encode(digest(
+    jsonb_build_object('scope', v_scope, 'city', COALESCE(v_city::text, ''), 'lines', COALESCE(v_norm_lines, '[]'::jsonb))::text,
+    'sha256'
+  ), 'hex');
+
+  IF v_receipt_id IS NOT NULL THEN
+    SELECT receipt_id, request_hash, movement_count INTO v_existing
+    FROM public.inventory_stockreceipt
+    WHERE receipt_id = v_receipt_id
+    FOR UPDATE;
+    IF FOUND THEN
+      IF v_existing.request_hash <> v_hash THEN
+        RETURN store_pay._ret(409, jsonb_build_object('detail', 'This receipt ID was already used for different stock lines.'));
+      END IF;
+      RETURN store_pay._ret(200, jsonb_build_object('count', v_existing.movement_count, 'receipt_id', v_existing.receipt_id, 'replayed', true));
+    END IF;
+  END IF;
+
   FOR line IN SELECT value FROM jsonb_array_elements(p_data -> 'lines') ORDER BY lower(value ->> 'variant') LOOP
     IF NOT store_pay._uuid_ok(line -> 'variant') OR NOT store_pay._int_ok(line -> 'quantity', 1, 2147483647) THEN
       result := store_pay._to_django();
@@ -492,7 +523,13 @@ BEGIN
     );
     IF (result ->> 'status')::int <> 201 THEN RAISE EXCEPTION USING ERRCODE = 'P5101'; END IF;
   END LOOP;
-  RETURN store_pay._ret(201, jsonb_build_object('count', cardinality(ids)));
+
+  IF v_receipt_id IS NOT NULL THEN
+    INSERT INTO public.inventory_stockreceipt (id, receipt_id, request_hash, scope, city_id, movement_count, created_by_id, created_at)
+    VALUES (gen_random_uuid(), v_receipt_id, v_hash, v_scope, v_city, cardinality(ids), u.id, now());
+  END IF;
+
+  RETURN store_pay._ret(201, jsonb_build_object('count', cardinality(ids), 'receipt_id', COALESCE(v_receipt_id, ''), 'replayed', false));
 EXCEPTION WHEN SQLSTATE 'P5101' THEN
   -- A refused line rolls back earlier balance updates and movements in this block.
   RETURN result;
