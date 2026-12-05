@@ -1,5 +1,6 @@
 import threading
 import unittest
+from unittest.mock import patch
 
 from django.core.management import call_command
 from django.db import connection, connections
@@ -12,7 +13,7 @@ from catalog.models import ProductVariant
 from orders.models import Order
 from schools.models import City, Student
 
-from .models import StockBalance, StockMovement
+from .models import StockBalance, StockMovement, StockReceipt
 from .services import (
     InsufficientStockError,
     apply_stock_movement,
@@ -337,6 +338,70 @@ class ProductReceiptIdempotencyTests(TestCase):
         self.assertTrue(r5.data["replayed"])
         self.assertEqual(self._bal(self.v1), b1_before + 6)
         self.assertEqual(self._bal(self.v2), b2_before + 10)
+
+    def test_replay_succeeds_after_size_deactivated(self):
+        b1_before = self._bal(self.v1)
+        b2_before = self._bal(self.v2)
+        payload = {
+            "scope": "city",
+            "city": str(self.surat.pk),
+            "receipt_id": "rcpt-deactivated-replay-001",
+            "lines": [
+                {"variant": str(self.v1.pk), "quantity": 2},
+                {"variant": str(self.v2.pk), "quantity": 3},
+            ],
+        }
+        client = self._client()
+        r1 = client.post("/api/stock-movements/product-receipt/", payload, format="json")
+        self.assertEqual(r1.status_code, 201, r1.data)
+
+        self.v2.active = False
+        self.v2.save(update_fields=["active"])
+        try:
+            r2 = client.post("/api/stock-movements/product-receipt/", payload, format="json")
+            self.assertEqual(r2.status_code, 200, r2.data)
+            self.assertTrue(r2.data["replayed"])
+            self.assertEqual(self._bal(self.v1), b1_before + 2)
+            self.assertEqual(self._bal(self.v2), b2_before + 3)
+        finally:
+            self.v2.active = True
+            self.v2.save(update_fields=["active"])
+
+    def test_second_movement_failure_after_first_write_rolls_back_both(self):
+        b1_before = self._bal(self.v1)
+        b2_before = self._bal(self.v2)
+        mv_count_before = StockMovement.objects.count()
+        rcpt_count_before = StockReceipt.objects.count()
+
+        calls = {"n": 0}
+        real_apply = apply_stock_movement
+
+        def fail_second(*args, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 2:
+                raise InsufficientStockError("Simulated second-write failure")
+            return real_apply(*args, **kwargs)
+
+        with patch("inventory.serializers.apply_stock_movement", side_effect=fail_second):
+            res = self._client().post(
+                "/api/stock-movements/product-receipt/",
+                {
+                    "scope": "city",
+                    "city": str(self.surat.pk),
+                    "receipt_id": "rcpt-second-write-fail-001",
+                    "lines": [
+                        {"variant": str(self.v1.pk), "quantity": 4},
+                        {"variant": str(self.v2.pk), "quantity": 5},
+                    ],
+                },
+                format="json",
+            )
+        self.assertEqual(res.status_code, 400, res.data)
+        self.assertEqual(self._bal(self.v1), b1_before)
+        self.assertEqual(self._bal(self.v2), b2_before)
+        self.assertEqual(StockMovement.objects.count(), mv_count_before)
+        self.assertEqual(StockReceipt.objects.count(), rcpt_count_before)
+        self.assertFalse(StockReceipt.objects.filter(receipt_id="rcpt-second-write-fail-001").exists())
 
 
 class ProductReceiptConcurrencyTests(TransactionTestCase):

@@ -471,28 +471,59 @@ DECLARE
   ids uuid[] := ARRAY[]::uuid[];
   variant_id uuid;
   v_receipt_id text := NULLIF(btrim(COALESCE(p_data ->> 'receipt_id', '')), '');
-  v_scope text := COALESCE(NULLIF(p_data ->> 'scope', ''), 'city');
-  v_city uuid := CASE WHEN store_pay._uuid_ok(p_data -> 'city') THEN (p_data ->> 'city')::uuid ELSE NULL END;
+  v_scope text;
+  v_city uuid := NULL;
   v_canon_lines text;
   v_hash text;
   v_claimed_id uuid;
   v_existing record;
 BEGIN
   IF gate IS NOT NULL THEN RETURN gate; END IF;
+  IF p_data IS NULL OR jsonb_typeof(p_data) <> 'object' THEN RETURN store_pay._to_django(); END IF;
   IF jsonb_typeof(p_data -> 'lines') IS DISTINCT FROM 'array' THEN RETURN store_pay._to_django(); END IF;
   IF jsonb_array_length(p_data -> 'lines') NOT BETWEEN 1 AND 100 THEN RETURN store_pay._to_django(); END IF;
 
-  -- Validate line shapes before hashing or claiming receipt_id.
+  IF p_data ? 'scope' AND jsonb_typeof(p_data -> 'scope') <> 'null' THEN
+    IF jsonb_typeof(p_data -> 'scope') <> 'string' THEN RETURN store_pay._to_django(); END IF;
+    v_scope := p_data ->> 'scope';
+  ELSE
+    v_scope := 'city';
+  END IF;
+  IF v_scope NOT IN ('india', 'city') THEN
+    RETURN store_pay._ret(400, jsonb_build_object('detail', format('"%s" is not a valid choice.', v_scope)));
+  END IF;
+
+  IF p_data ? 'city' AND jsonb_typeof(p_data -> 'city') <> 'null' THEN
+    IF NOT store_pay._uuid_ok(p_data -> 'city') THEN RETURN store_pay._to_django(); END IF;
+    v_city := (p_data ->> 'city')::uuid;
+  END IF;
+
+  -- Validate caller's scope before resolving/claiming receipt_id.
+  IF v_scope = 'india' THEN
+    IF u.role <> 'BOSS' THEN
+      RETURN store_pay._ret(403, jsonb_build_object('detail', 'Only the Boss can change India stock.'));
+    END IF;
+    IF v_city IS NOT NULL THEN
+      RETURN store_pay._ret(400, jsonb_build_object('detail', 'India stock does not take a city or order.'));
+    END IF;
+  ELSIF u.role = 'ADMIN' AND u.city_id IS NOT NULL THEN
+    IF v_city IS NOT NULL AND v_city <> u.city_id THEN
+      RETURN store_pay._ret(403, jsonb_build_object('detail', 'Admins can only adjust stock in their own city.'));
+    END IF;
+  ELSIF v_city IS NULL THEN
+    RETURN store_pay._ret(400, jsonb_build_object('detail', 'City is required for this stock movement.'));
+  END IF;
+
+  -- Validate line shapes and uniqueness before hashing or resolving receipt_id (no mutable availability check yet).
   FOR line IN SELECT value FROM jsonb_array_elements(p_data -> 'lines') ORDER BY lower(value ->> 'variant') LOOP
-    IF NOT store_pay._uuid_ok(line -> 'variant') OR NOT store_pay._int_ok(line -> 'quantity', 1, 2147483647) THEN
+    IF jsonb_typeof(line) <> 'object'
+       OR NOT store_pay._uuid_ok(line -> 'variant')
+       OR NOT store_pay._int_ok(line -> 'quantity', 1, 2147483647) THEN
       RETURN store_pay._to_django();
     END IF;
     variant_id := (line ->> 'variant')::uuid;
-    IF variant_id = ANY(ids) OR NOT EXISTS (
-      SELECT 1 FROM public.catalog_productvariant v JOIN public.catalog_product p ON p.id = v.product_id
-      WHERE v.id = variant_id AND v.active AND p.active
-    ) THEN
-      RETURN store_pay._ret(400, jsonb_build_object('detail', 'Choose active products and sizes, each size only once.'));
+    IF variant_id = ANY(ids) THEN
+      RETURN store_pay._ret(400, jsonb_build_object('detail', 'Enter each size only once.'));
     END IF;
     ids := array_append(ids, variant_id);
   END LOOP;
@@ -533,6 +564,18 @@ BEGIN
       VALUES (gen_random_uuid(), v_receipt_id, v_hash, v_scope, v_city, cardinality(ids), u.id, now());
     END IF;
   END IF;
+
+  -- For a new receipt, validate that every product and size is active before committing stock.
+  FOR line IN SELECT value FROM jsonb_array_elements(p_data -> 'lines') ORDER BY lower(value ->> 'variant') LOOP
+    variant_id := (line ->> 'variant')::uuid;
+    IF NOT EXISTS (
+      SELECT 1 FROM public.catalog_productvariant v JOIN public.catalog_product p ON p.id = v.product_id
+      WHERE v.id = variant_id AND v.active AND p.active
+    ) THEN
+      result := store_pay._ret(400, jsonb_build_object('detail', 'Choose active products and sizes.'));
+      RAISE EXCEPTION USING ERRCODE = 'P5101';
+    END IF;
+  END LOOP;
 
   FOR line IN SELECT value FROM jsonb_array_elements(p_data -> 'lines') ORDER BY lower(value ->> 'variant') LOOP
     variant_id := (line ->> 'variant')::uuid;

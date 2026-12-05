@@ -203,12 +203,32 @@ class ProductReceiptSerializer(serializers.Serializer):
         canonical = f"{scope}|{city_part}|{lines_part}"
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
+    def validate(self, attrs):
+        lines = attrs.get("lines") or []
+        if len({line["variant"] for line in lines}) != len(lines):
+            raise serializers.ValidationError({"detail": "Enter each size only once."})
+
+        request = self.context.get("request")
+        actor = request.user if request else None
+        scope = attrs.get("scope", "city")
+        city_id = attrs.get("city")
+
+        if scope == "india":
+            if actor and getattr(actor, "role", None) != "BOSS":
+                raise PermissionDenied("Only the Boss can change India stock.")
+            if city_id is not None:
+                raise serializers.ValidationError({"detail": "India stock does not take a city or order."})
+        elif actor and getattr(actor, "role", None) == "ADMIN" and getattr(actor, "city_id", None) is not None:
+            if city_id is not None and city_id != actor.city_id:
+                raise PermissionDenied("Admins can only adjust stock in their own city.")
+        elif city_id is None:
+            raise serializers.ValidationError({"detail": "City is required for this stock movement."})
+        return attrs
+
     def create(self, validated_data):
         location = validated_data.copy()
         receipt_id = (location.pop("receipt_id", "") or "").strip()
         lines = sorted(location.pop("lines"), key=lambda line: str(line["variant"]).lower())
-        if len({line["variant"] for line in lines}) != len(lines):
-            raise serializers.ValidationError({"detail": "Enter each size only once."})
 
         scope = location.get("scope", "city")
         city_id = location.get("city")
@@ -245,7 +265,8 @@ class ProductReceiptSerializer(serializers.Serializer):
                     created_by=actor,
                 )
 
-        movements = []
+        # For a new receipt, validate every product and size is active before committing stock.
+        validated_movements = []
         for line in lines:
             movement = StockMovementCreateSerializer(
                 context=self.context,
@@ -256,7 +277,9 @@ class ProductReceiptSerializer(serializers.Serializer):
             variant = movement.validated_data["variant"]
             if not variant.active or not variant.product.active:
                 raise serializers.ValidationError({"detail": "Choose active products and sizes."})
-            movements.append(movement.save())
+            validated_movements.append(movement)
+
+        movements = [movement.save() for movement in validated_movements]
 
         self.replayed = False
         self.receipt_id = receipt_id
