@@ -519,4 +519,31 @@ for (const mockFetch of [
   });
 }
 
+// Product receipt: Worker forwards 200 replay and 409 conflict from Supabase without turning them into 503.
+{
+  const receiptBody = JSON.stringify({
+    scope: 'city',
+    city: CITY,
+    receipt_id: 'rcpt-worker-001',
+    lines: [{ variant: ORDER, quantity: 3 }],
+  });
+  for (const [sbStatus, expectedBody] of [
+    [200, { count: 1, receipt_id: 'rcpt-worker-001', replayed: true }],
+    [409, { detail: 'This receipt ID was already used for different stock lines.' }],
+  ]) {
+    globalThis.fetch = async (url) => {
+      assert.equal(String(url), `${SB}/rpc/stock_product_receipt`);
+      return new Response(JSON.stringify({ status: sbStatus, body: expectedBody }), { status: 200 });
+    };
+    r = await call('POST', '/api/stock-movements/product-receipt/', {
+      auth: ES,
+      flags: { sb_stock_writes: 'on' },
+      body: receiptBody,
+    });
+    assert.equal(r.res.status, sbStatus);
+    assert.equal(r.res.headers.get('x-served-by'), 'supabase');
+    assert.deepEqual(JSON.parse(r.text), expectedBody);
+  }
+}
+
 console.log('worker route checks: all passed');

@@ -952,6 +952,10 @@ async function stockWritesToSupabase(request, env, url, bodyBytes) {
     return null;
   }
   if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  if (url.pathname === '/api/stock-movements/product-receipt/' && !data.receipt_id) {
+    const headerKey = (request.headers.get('Idempotency-Key') || '').trim();
+    if (headerKey) data = { ...data, receipt_id: headerKey };
+  }
   try {
     const res = await fetch(new URL(`/rpc/${fn}`, origin).toString(), {
       method: 'POST',
@@ -968,7 +972,7 @@ async function stockWritesToSupabase(request, env, url, bodyBytes) {
     if (res.status === 200) {
       const answer = await res.json();
       if (answer && answer.status === 0) return null;
-      if (answer && [201, 400, 403].includes(answer.status)) {
+      if (answer && [200, 201, 400, 403, 409].includes(answer.status)) {
         return attachCors(new Response(JSON.stringify(answer.body), {
           status: answer.status,
           headers: { 'content-type': 'application/json', 'x-served-by': 'supabase', 'cache-control': 'no-store' },

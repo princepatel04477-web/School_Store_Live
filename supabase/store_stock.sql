@@ -460,7 +460,7 @@ BEGIN
 END $$;
 
 -- Delegate each line to the same scoped stock-in operation as the single-size form,
--- enforcing receipt_id idempotency when provided.
+-- claiming receipt_id atomically before any movement so concurrent/replayed retries never double-add.
 CREATE OR REPLACE FUNCTION store_pay.stock_product_receipt(p_data jsonb DEFAULT '{}') RETURNS json
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -473,50 +473,69 @@ DECLARE
   v_receipt_id text := NULLIF(btrim(COALESCE(p_data ->> 'receipt_id', '')), '');
   v_scope text := COALESCE(NULLIF(p_data ->> 'scope', ''), 'city');
   v_city uuid := CASE WHEN store_pay._uuid_ok(p_data -> 'city') THEN (p_data ->> 'city')::uuid ELSE NULL END;
-  v_norm_lines jsonb;
+  v_canon_lines text;
   v_hash text;
+  v_claimed_id uuid;
   v_existing record;
 BEGIN
   IF gate IS NOT NULL THEN RETURN gate; END IF;
   IF jsonb_typeof(p_data -> 'lines') IS DISTINCT FROM 'array' THEN RETURN store_pay._to_django(); END IF;
   IF jsonb_array_length(p_data -> 'lines') NOT BETWEEN 1 AND 100 THEN RETURN store_pay._to_django(); END IF;
 
-  SELECT jsonb_agg(jsonb_build_object('variant', lower(value ->> 'variant'), 'quantity', (value ->> 'quantity')::int) ORDER BY lower(value ->> 'variant'))
-  INTO v_norm_lines
-  FROM jsonb_array_elements(p_data -> 'lines');
-
-  v_hash := encode(digest(
-    jsonb_build_object('scope', v_scope, 'city', COALESCE(v_city::text, ''), 'lines', COALESCE(v_norm_lines, '[]'::jsonb))::text,
-    'sha256'
-  ), 'hex');
-
-  IF v_receipt_id IS NOT NULL THEN
-    SELECT receipt_id, request_hash, movement_count INTO v_existing
-    FROM public.inventory_stockreceipt
-    WHERE receipt_id = v_receipt_id
-    FOR UPDATE;
-    IF FOUND THEN
-      IF v_existing.request_hash <> v_hash THEN
-        RETURN store_pay._ret(409, jsonb_build_object('detail', 'This receipt ID was already used for different stock lines.'));
-      END IF;
-      RETURN store_pay._ret(200, jsonb_build_object('count', v_existing.movement_count, 'receipt_id', v_existing.receipt_id, 'replayed', true));
-    END IF;
-  END IF;
-
+  -- Validate line shapes before hashing or claiming receipt_id.
   FOR line IN SELECT value FROM jsonb_array_elements(p_data -> 'lines') ORDER BY lower(value ->> 'variant') LOOP
     IF NOT store_pay._uuid_ok(line -> 'variant') OR NOT store_pay._int_ok(line -> 'quantity', 1, 2147483647) THEN
-      result := store_pay._to_django();
-      RAISE EXCEPTION USING ERRCODE = 'P5101';
+      RETURN store_pay._to_django();
     END IF;
     variant_id := (line ->> 'variant')::uuid;
     IF variant_id = ANY(ids) OR NOT EXISTS (
       SELECT 1 FROM public.catalog_productvariant v JOIN public.catalog_product p ON p.id = v.product_id
       WHERE v.id = variant_id AND v.active AND p.active
     ) THEN
-      result := store_pay._ret(400, jsonb_build_object('detail', 'Choose active products and sizes, each size only once.'));
-      RAISE EXCEPTION USING ERRCODE = 'P5101';
+      RETURN store_pay._ret(400, jsonb_build_object('detail', 'Choose active products and sizes, each size only once.'));
     END IF;
     ids := array_append(ids, variant_id);
+  END LOOP;
+
+  -- Shared canonical format with Django ProductReceiptSerializer._canonical_hash:
+  -- "{scope}|{city_lower}|{variant_lower}:{qty},{variant_lower}:{qty}"
+  SELECT string_agg(
+    lower(value ->> 'variant') || ':' || ((value ->> 'quantity')::int)::text,
+    ',' ORDER BY lower(value ->> 'variant')
+  )
+  INTO v_canon_lines
+  FROM jsonb_array_elements(p_data -> 'lines');
+
+  v_hash := encode(digest(
+    v_scope || '|' || lower(COALESCE(v_city::text, '')) || '|' || COALESCE(v_canon_lines, ''),
+    'sha256'
+  ), 'hex');
+
+  IF v_receipt_id IS NOT NULL THEN
+    INSERT INTO public.inventory_stockreceipt (id, receipt_id, request_hash, scope, city_id, movement_count, created_by_id, created_at)
+    VALUES (gen_random_uuid(), v_receipt_id, v_hash, v_scope, v_city, cardinality(ids), u.id, now())
+    ON CONFLICT (receipt_id) DO NOTHING
+    RETURNING id INTO v_claimed_id;
+
+    IF v_claimed_id IS NULL THEN
+      SELECT receipt_id, request_hash, movement_count INTO v_existing
+      FROM public.inventory_stockreceipt
+      WHERE receipt_id = v_receipt_id
+      FOR UPDATE;
+      IF FOUND THEN
+        IF v_existing.request_hash <> v_hash THEN
+          RETURN store_pay._ret(409, jsonb_build_object('detail', 'This receipt ID was already used for different stock lines.'));
+        END IF;
+        RETURN store_pay._ret(200, jsonb_build_object('count', v_existing.movement_count, 'receipt_id', v_existing.receipt_id, 'replayed', true));
+      END IF;
+      -- Winner rolled back before committing; retry claim once.
+      INSERT INTO public.inventory_stockreceipt (id, receipt_id, request_hash, scope, city_id, movement_count, created_by_id, created_at)
+      VALUES (gen_random_uuid(), v_receipt_id, v_hash, v_scope, v_city, cardinality(ids), u.id, now());
+    END IF;
+  END IF;
+
+  FOR line IN SELECT value FROM jsonb_array_elements(p_data -> 'lines') ORDER BY lower(value ->> 'variant') LOOP
+    variant_id := (line ->> 'variant')::uuid;
     result := store_pay.stock_movement_create(
       jsonb_strip_nulls(jsonb_build_object('scope', p_data -> 'scope', 'city', p_data -> 'city',
         'variant', variant_id, 'quantity_change', line -> 'quantity', 'reason', 'RESTOCK'))
@@ -524,14 +543,9 @@ BEGIN
     IF (result ->> 'status')::int <> 201 THEN RAISE EXCEPTION USING ERRCODE = 'P5101'; END IF;
   END LOOP;
 
-  IF v_receipt_id IS NOT NULL THEN
-    INSERT INTO public.inventory_stockreceipt (id, receipt_id, request_hash, scope, city_id, movement_count, created_by_id, created_at)
-    VALUES (gen_random_uuid(), v_receipt_id, v_hash, v_scope, v_city, cardinality(ids), u.id, now());
-  END IF;
-
   RETURN store_pay._ret(201, jsonb_build_object('count', cardinality(ids), 'receipt_id', COALESCE(v_receipt_id, ''), 'replayed', false));
 EXCEPTION WHEN SQLSTATE 'P5101' THEN
-  -- A refused line rolls back earlier balance updates and movements in this block.
+  -- A refused line rolls back both the receipt claim and earlier balance updates/movements in this block.
   RETURN result;
 END $$;
 

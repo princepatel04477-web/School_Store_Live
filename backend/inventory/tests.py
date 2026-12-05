@@ -1,5 +1,9 @@
+import threading
+import unittest
+
 from django.core.management import call_command
-from django.test import TestCase, override_settings
+from django.db import connection, connections
+from django.test import TestCase, TransactionTestCase, override_settings
 from rest_framework.test import APIClient
 
 from accounts.models import User
@@ -242,7 +246,8 @@ class ProductReceiptIdempotencyTests(TestCase):
         call_command("seed_data")
         cls.surat = City.objects.get(code="SUR")
         cls.boss = User.objects.get(username="boss")
-        cls.v1, cls.v2 = list(ProductVariant.objects.filter(active=True, product__active=True).order_by("id")[:2])
+        cls.v1 = ProductVariant.objects.get(sku="SHOE-BLK-UK2")
+        cls.v2 = ProductVariant.objects.get(sku="DPS-SHIRT-30")
 
     def _client(self):
         client = APIClient()
@@ -317,4 +322,81 @@ class ProductReceiptIdempotencyTests(TestCase):
         )
         self.assertEqual(r4.status_code, 201, r4.data)
         self.assertEqual(self._bal(self.v1), b1_before + 6)
-        self.assertEqual(self.bal_v2 if False else self._bal(self.v2), b2_before + 10)
+        self.assertEqual(self._bal(self.v2), b2_before + 10)
+
+        # Reordered lines with the same receipt_id produce the identical canonical hash and replay cleanly
+        reordered = {
+            **payload,
+            "lines": [
+                {"variant": str(self.v2.pk), "quantity": 5},
+                {"variant": str(self.v1.pk), "quantity": 3},
+            ],
+        }
+        r5 = client.post("/api/stock-movements/product-receipt/", reordered, format="json")
+        self.assertEqual(r5.status_code, 200, r5.data)
+        self.assertTrue(r5.data["replayed"])
+        self.assertEqual(self._bal(self.v1), b1_before + 6)
+        self.assertEqual(self._bal(self.v2), b2_before + 10)
+
+
+class ProductReceiptConcurrencyTests(TransactionTestCase):
+    def setUp(self):
+        call_command("seed_data")
+        self.surat = City.objects.get(code="SUR")
+        self.boss = User.objects.get(username="boss")
+        self.v1 = ProductVariant.objects.get(sku="SHOE-BLK-UK2")
+        self.v2 = ProductVariant.objects.get(sku="DPS-SHIRT-30")
+
+    @unittest.skipUnless(
+        connection.vendor == "postgresql",
+        "Requires PostgreSQL for concurrent connection race test",
+    )
+    def test_concurrent_same_receipt_id_adds_stock_once(self):
+        b1_before = (
+            StockBalance.objects.filter(city=self.surat, variant=self.v1)
+            .values_list("stock_quantity", flat=True)
+            .first()
+            or 0
+        )
+        b2_before = (
+            StockBalance.objects.filter(city=self.surat, variant=self.v2)
+            .values_list("stock_quantity", flat=True)
+            .first()
+            or 0
+        )
+        payload = {
+            "scope": "city",
+            "city": str(self.surat.pk),
+            "receipt_id": "rcpt-concurrent-pg-001",
+            "lines": [
+                {"variant": str(self.v1.pk), "quantity": 4},
+                {"variant": str(self.v2.pk), "quantity": 6},
+            ],
+        }
+        barrier = threading.Barrier(2)
+        results = []
+
+        def worker():
+            connections.close_all()
+            try:
+                client = APIClient()
+                client.force_authenticate(user=self.boss)
+                barrier.wait(timeout=5)
+                res = client.post("/api/stock-movements/product-receipt/", payload, format="json")
+                results.append((res.status_code, res.data))
+            finally:
+                connections.close_all()
+
+        t1 = threading.Thread(target=worker)
+        t2 = threading.Thread(target=worker)
+        t1.start()
+        t2.start()
+        t1.join(timeout=15)
+        t2.join(timeout=15)
+
+        statuses = sorted(r[0] for r in results)
+        self.assertEqual(statuses, [200, 201], results)
+        b1_after = StockBalance.objects.get(city=self.surat, variant=self.v1).stock_quantity
+        b2_after = StockBalance.objects.get(city=self.surat, variant=self.v2).stock_quantity
+        self.assertEqual(b1_after, b1_before + 4)
+        self.assertEqual(b2_after, b2_before + 6)

@@ -193,35 +193,57 @@ class ProductReceiptSerializer(serializers.Serializer):
 
     @staticmethod
     def _canonical_hash(scope: str, city_id, lines: list[dict]) -> str:
-        payload = {
-            "scope": scope,
-            "city": str(city_id) if city_id else "",
-            "lines": [
-                {"variant": str(line["variant"]), "quantity": int(line["quantity"])}
-                for line in sorted(lines, key=lambda item: str(item["variant"]))
-            ],
-        }
-        return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
+        # Shared canonical format with store_pay.stock_product_receipt:
+        # "{scope}|{city_lower}|{variant_lower}:{qty},{variant_lower}:{qty}"
+        city_part = str(city_id).lower() if city_id else ""
+        lines_part = ",".join(
+            f"{str(line['variant']).lower()}:{int(line['quantity'])}"
+            for line in sorted(lines, key=lambda item: str(item["variant"]).lower())
+        )
+        canonical = f"{scope}|{city_part}|{lines_part}"
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
     def create(self, validated_data):
         location = validated_data.copy()
         receipt_id = (location.pop("receipt_id", "") or "").strip()
-        lines = sorted(location.pop("lines"), key=lambda line: line["variant"])
+        lines = sorted(location.pop("lines"), key=lambda line: str(line["variant"]).lower())
         if len({line["variant"] for line in lines}) != len(lines):
             raise serializers.ValidationError({"detail": "Enter each size only once."})
 
         scope = location.get("scope", "city")
         city_id = location.get("city")
+        request = self.context.get("request")
+        actor = request.user if request else None
         request_hash = self._canonical_hash(scope, city_id, lines)
 
         if receipt_id:
-            existing = StockReceipt.objects.select_for_update().filter(receipt_id=receipt_id).first()
-            if existing is not None:
-                if existing.request_hash != request_hash:
-                    raise ReceiptConflictError("This receipt ID was already used for different stock lines.")
-                self.replayed = True
-                self.receipt_id = existing.receipt_id
-                return [None] * existing.movement_count
+            try:
+                with transaction.atomic():
+                    StockReceipt.objects.create(
+                        receipt_id=receipt_id,
+                        request_hash=request_hash,
+                        scope=scope,
+                        city_id=city_id,
+                        movement_count=len(lines),
+                        created_by=actor,
+                    )
+            except IntegrityError as exc:
+                existing = StockReceipt.objects.select_for_update().filter(receipt_id=receipt_id).first()
+                if existing is not None:
+                    if existing.request_hash != request_hash:
+                        raise ReceiptConflictError("This receipt ID was already used for different stock lines.") from exc
+                    self.replayed = True
+                    self.receipt_id = existing.receipt_id
+                    return [None] * existing.movement_count
+                # Winner rolled back before committing; retry claim once.
+                StockReceipt.objects.create(
+                    receipt_id=receipt_id,
+                    request_hash=request_hash,
+                    scope=scope,
+                    city_id=city_id,
+                    movement_count=len(lines),
+                    created_by=actor,
+                )
 
         movements = []
         for line in lines:
@@ -235,28 +257,6 @@ class ProductReceiptSerializer(serializers.Serializer):
             if not variant.active or not variant.product.active:
                 raise serializers.ValidationError({"detail": "Choose active products and sizes."})
             movements.append(movement.save())
-
-        if receipt_id:
-            request = self.context.get("request")
-            actor = request.user if request else None
-            resolved_city_id = movements[0].city_id if movements else city_id
-            try:
-                with transaction.atomic():
-                    StockReceipt.objects.create(
-                        receipt_id=receipt_id,
-                        request_hash=request_hash,
-                        scope=scope,
-                        city_id=resolved_city_id,
-                        movement_count=len(movements),
-                        created_by=actor,
-                    )
-            except IntegrityError as exc:
-                existing = StockReceipt.objects.filter(receipt_id=receipt_id).first()
-                if existing and existing.request_hash == request_hash:
-                    self.replayed = True
-                    self.receipt_id = existing.receipt_id
-                    return [None] * existing.movement_count
-                raise ReceiptConflictError("This receipt ID was already used for different stock lines.") from exc
 
         self.replayed = False
         self.receipt_id = receipt_id
