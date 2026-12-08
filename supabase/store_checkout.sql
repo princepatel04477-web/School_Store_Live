@@ -403,6 +403,45 @@ CREATE OR REPLACE FUNCTION store_pay.order_detail(p_order uuid) RETURNS jsonb LA
   WHERE o.id = p_order
 $$;
 
+-- How DRF's JSON encoder writes a datetime a SerializerMethodField returns: isoformat() of the UTC value,
+-- with "+00:00" written as "Z" (ParentOrderDetailSerializer.get_tracking booked_at).
+CREATE OR REPLACE FUNCTION store_pay._iso_utc_z(ts timestamptz) RETURNS text LANGUAGE sql STABLE AS $$
+  SELECT CASE WHEN ts IS NULL THEN NULL ELSE
+    to_char(ts AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS')
+    || CASE WHEN extract(microseconds FROM ts)::bigint % 1000000 = 0 THEN ''
+            ELSE '.' || lpad((extract(microseconds FROM ts)::bigint % 1000000)::text, 6, '0') END
+    || 'Z' END
+$$;
+
+-- ParentOrderDetailSerializer: what a parent sees of one order. No payer/placed_by/parent ids, delivery
+-- details, payment ids, attempts or reviews; status events carry only status and time (no note, no staff
+-- id); tracking is the India Post booking for a home delivery once it is handed over.
+CREATE OR REPLACE FUNCTION store_pay.parent_order_detail(p_order uuid) RETURNS jsonb LANGUAGE sql STABLE AS $$
+  SELECT jsonb_build_object(
+    'id', d -> 'id', 'order_number', d -> 'order_number', 'student', d -> 'student',
+    'student_name', d -> 'student_name', 'school_name', d -> 'school_name', 'status', d -> 'status',
+    'payment_view', d -> 'payment_view', 'payment_status', d -> 'payment_status',
+    'fulfillment_type', d -> 'fulfillment_type', 'payment_method', d -> 'payment_method',
+    'subtotal', d -> 'subtotal', 'total', d -> 'total', 'items', d -> 'items',
+    'status_events', coalesce((
+      SELECT jsonb_agg(jsonb_build_object('status', e -> 'status', 'timestamp', e -> 'timestamp') ORDER BY n)
+      FROM jsonb_array_elements(d -> 'status_events') WITH ORDINALITY AS x(e, n)), '[]'::jsonb),
+    'tracking', CASE WHEN o.fulfillment_type <> 'HOME_DELIVERY' OR s.id IS NULL THEN 'null'::jsonb
+                     ELSE jsonb_build_object('article_number', s.article_number,
+                                             'booked_at', store_pay._iso_utc_z(s.booked_at)) END,
+    'created_at', d -> 'created_at', 'updated_at', d -> 'updated_at')
+  FROM public.orders_order o
+  CROSS JOIN LATERAL (SELECT store_pay.order_detail(o.id) AS d) dd
+  LEFT JOIN public.orders_shipment s ON s.order_id = o.id
+  WHERE o.id = p_order
+$$;
+
+-- OrderViewSet.detail_serializer: parents get ParentOrderDetailSerializer, everyone else OrderDetailSerializer.
+CREATE OR REPLACE FUNCTION store_pay.order_detail_for(p_order uuid, p_role text) RETURNS jsonb LANGUAGE sql STABLE AS $$
+  SELECT CASE WHEN p_role = 'PARENT' THEN store_pay.parent_order_detail(p_order)
+              ELSE store_pay.order_detail(p_order) END
+$$;
+
 -- ---- the actions ----
 
 -- get_object() + RoleScopedPermission for a write action, and the payer rule.

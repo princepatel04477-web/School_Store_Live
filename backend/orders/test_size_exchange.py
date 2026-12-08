@@ -720,3 +720,40 @@ class SizeExchangeAcceptanceTests(SizeExchangeBaseTestCase):
         # Exactly 2 queries on base commit b649250, and constant from 3 to 25 orders
         self.assertEqual(q3, q25)
         self.assertEqual(q3, 2)
+
+
+class ExchangeUsesTheOrdersStockPoolTests(SizeExchangeBaseTestCase):
+    """Checkout sells from India stock (sales_stock_city); an exchange must reserve and return there too."""
+
+    def test_exchange_reserves_and_returns_in_the_pool_the_order_was_sold_from(self):
+        from inventory.services import india_stock_city
+
+        india = india_stock_city()
+        StockBalance.objects.create(city=india, variant=self.v30, stock_quantity=4)
+        StockBalance.objects.create(city=india, variant=self.v32, stock_quantity=3)
+        StockBalance.objects.filter(city=self.city, variant=self.v32).update(stock_quantity=0)  # the city has none
+        order, item = self._create_delivered_order(qty=1)
+        StockMovement.objects.create(variant=self.v30, city=india, school=order.school, quantity_change=-1,
+                                     reason=StockMovement.Reason.ORDER_PLACED, reference_order=order)
+        india_qty = lambda v: StockBalance.objects.get(city=india, variant=v).stock_quantity  # noqa: E731
+        city_qty = lambda v: StockBalance.objects.get(city=self.city, variant=v).stock_quantity  # noqa: E731
+        city_before = (city_qty(self.v30), city_qty(self.v32))
+
+        parent, staff = self._client_for(self.parent_a), self._client_for(self.city_admin)
+        summary = parent.get(f"/api/orders/{order.id}/exchange/").json()
+        sizes = [s for entry in summary["items"] for s in entry["available_sizes"]]
+        self.assertTrue(any(s["size"] == "32" and s["available"] for s in sizes), summary)
+
+        res = parent.post(f"/api/orders/{order.id}/exchange/", {
+            "order_item": str(item.id), "target_variant": str(self.v32.id), "reason": "TOO_SMALL", "quantity": 1,
+        }, format="json")
+        self.assertEqual(res.status_code, 201, res.content)
+        self.assertEqual(india_qty(self.v32), 2)
+
+        self.assertEqual(staff.post(f"/api/orders/exchange-queue/{res.data['id']}/approve/", {}, format="json").status_code, 200)
+        received = staff.post(f"/api/orders/exchange-queue/{res.data['id']}/receive/",
+                              {"replacement_set_aside": True, "condition": "RESTOCKABLE"}, format="json")
+        self.assertEqual(received.status_code, 200, received.content)
+        self.assertEqual(india_qty(self.v30), 5)
+        self.assertEqual((city_qty(self.v30), city_qty(self.v32)), city_before)
+        self.assertFalse(StockMovement.objects.filter(reference_order=order, city=self.city).exists())

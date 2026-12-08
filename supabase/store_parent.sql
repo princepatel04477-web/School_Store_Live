@@ -42,13 +42,14 @@ BEGIN
     RETURN store_pay._to_django();
   END IF;
   IF store_pay._has_private_upload(o.id) THEN RETURN store_pay._to_django(); END IF;
-  RETURN store_pay._ret(200, store_pay.order_detail(o.id));
+  -- OrderViewSet.detail_serializer: a parent gets ParentOrderDetailSerializer (with tracking, no staff fields).
+  RETURN store_pay._ret(200, store_pay.order_detail_for(o.id, u.role));
 END $$;
 
 -- OrderListSerializer
 CREATE OR REPLACE FUNCTION store_pay._order_list_row(p_order uuid, p_now timestamptz) RETURNS jsonb LANGUAGE sql STABLE AS $$
   SELECT jsonb_build_object(
-    'id', o.id, 'order_number', o.order_number, 'student_name', st.name, 'student_gr', st.gr_number,
+    'id', o.id, 'order_number', o.order_number, 'student', o.student_id, 'student_name', st.name, 'student_gr', st.gr_number,
     'school_code', sc.code, 'school_name', sc.name, 'placed_by_role', o.placed_by_role, 'status', o.status,
     'payment_view', store_pay.payment_view(o.id, p_now), 'payment_status', o.payment_status,
     'fulfillment_type', o.fulfillment_type, 'payment_method', o.payment_method,

@@ -88,13 +88,14 @@ def fixture():
     n = [0]
 
     def order(key, status="PLACED", method="COD", paid="PENDING", sch=None, cty=None, items=(("shirt", 2),),
-              placed_stock=True, brn=None, upload=False):
+              placed_stock=True, brn=None, upload=False, ftype="HOME_DELIVERY"):
         n[0] += 1
         o = Order.objects.create(
             order_number=f"ORD-PAR{tag}{n[0]:03d}", idempotency_key=f"parity-{key}-{tag}", placed_by=users["parent"],
             placed_by_role="PARENT", payer=users["parent"], parent=users["parent"], student=student,
             school=sch or school, city=cty or city, branch=brn, status=status, payment_method=method,
-            payment_status=paid, subtotal=Decimal("900.00"), total=Decimal("900.00"), delivery_details={})
+            payment_status=paid, subtotal=Decimal("900.00"), total=Decimal("900.00"), delivery_details={},
+            fulfillment_type=ftype)
         # Order.save() copies the child's school and city; these orders stand for other children.
         Order.objects.filter(pk=o.pk).update(school=sch or school, city=cty or city, branch=brn)
         o.refresh_from_db()
@@ -127,6 +128,10 @@ def fixture():
         "far": order("far", sch=far_school, cty=other_city),
         "branch": order("branch", brn=branch),
         "upload": order("upload", upload=True),
+        "packed_pickup": order("packed_pickup", status="PACKED", ftype="SCHOOL_PICKUP"),
+        "processing": order("processing", status="PROCESSING"),
+        "cod_refunded": order("cod_refunded", paid="REFUNDED"),
+        "online_refunded": order("onl_refunded", method="ONLINE", paid="REFUNDED"),
     }
     PaymentReview.objects.create(order=orders["online_review"], reason="AMOUNT_MISMATCH", payment_id=f"pay_{tag}")
 
@@ -198,6 +203,7 @@ def run(kind, as_user, target, data, engine, method="patch", links=True):
     try:
         with transaction.atomic():
             fx = fixture()
+            before = written(fx)
             user = fx["users"][as_user]
             body = fill(fx, data)
             jobs = []
@@ -249,8 +255,10 @@ def run(kind, as_user, target, data, engine, method="patch", links=True):
                     raw = answer[1][k]
                     body_out[k + "_sorted"] = raw == sorted(raw)
                     body_out[k] = sorted(body_out[k])
+            after = written(fx)
             out = {"answer": [answer[0], body_out],
-                   "jobs": sorted(norm(jobs, fx["names"]), key=json.dumps), **written(fx)}
+                   "jobs": sorted(norm(jobs, fx["names"]), key=json.dumps), **after,
+                   "unchanged": {k: after[k] == before[k] for k in after}}
             raise Rollback
     except Rollback:
         pass
@@ -316,7 +324,37 @@ CASES = {
     "bulk teacher refused": BULK("teacher", {"order_ids": ["@placed"], "status": "CONFIRMED"}),
     "bulk bad status": BULK("boss", {"order_ids": ["@placed"], "status": "NOPE"}),
     "bulk no status": BULK("admin", {"order_ids": ["@placed"]}),
+
+    # Fulfilment statuses (orders/fulfilment.py MANAGED_STATUSES) only move through /api/fulfilment/.
+    "boss cannot set processing": ONE("boss", "@confirmed", {"status": "PROCESSING"}),
+    "admin cannot set packed": ONE("admin", "@processing", {"status": "PACKED"}),
+    "boss cannot set dispatched by PUT": ONE("boss", "@packed", {"status": "DISPATCHED"}, "put"),
+    "pickup packed cannot be delivered here": ONE("boss", "@packed_pickup", {"status": "DELIVERED"}),
+    "home packed to delivered reason": ONE("boss", "@packed", {"status": "DELIVERED"}),
+    "illegal move keeps its own reason": ONE("boss", "@cancelled", {"status": "PACKED"}),
+    "processing can still cancel": ONE("admin", "@processing", {"status": "CANCELLED"}),
+    "dispatched can be returned": ONE("boss", "@dispatched", {"status": "RETURNED"}),
+    "refunded COD cannot confirm": ONE("boss", "@cod_refunded", {"status": "CONFIRMED"}),
+    "refunded online cannot confirm": ONE("boss", "@online_refunded", {"status": "CONFIRMED"}),
+    "refunded COD can cancel": ONE("boss", "@cod_refunded", {"status": "CANCELLED"}),
+    "bulk mixed refused for packed": BULK("boss", {"order_ids": ["@placed", "@confirmed", "@processing", "@packed",
+                                                                "@delivered", "@far"], "status": "PACKED"}),
+    "bulk mixed refused for delivered": BULK("admin", {"order_ids": ["@dispatched", "@shipped", "@packed_pickup",
+                                                                    "@placed"], "status": "DELIVERED"}),
+    "bulk refused for processing, none movable": BULK("boss", {"order_ids": ["@cancelled", "@returned"],
+                                                               "status": "PROCESSING"}),
+    "bulk refused for dispatched, none visible": BULK("other_sadmin", {"order_ids": ["@packed"], "status": "DISPATCHED"}),
+    "bulk one visible managed": BULK("school_admin", {"order_ids": ["@confirmed", "@far"], "status": "PROCESSING"}),
+    "bulk mixed unmanaged moves the movable": BULK("boss", {"order_ids": ["@placed", "@processing", "@dispatched",
+                                                                         "@cod_refunded", "@cancelled"],
+                                                            "status": "CANCELLED"}),
+    "bulk mixed returned": BULK("boss", {"order_ids": ["@dispatched", "@shipped", "@delivered", "@placed"],
+                                         "status": "RETURNED"}),
 }
+
+# A refused request must leave every order's status and history exactly as it was.
+REFUSED_UNCHANGED = [name for name in CASES if "cannot" in name or "refused" in name
+                     or name in ("home packed to delivered reason", "illegal move keeps its own reason")]
 
 TO_DJANGO = {
     "other city admin": ONE("other_admin", "@placed", {"status": "CONFIRMED"}),
@@ -346,7 +384,14 @@ for name, (kind, who, target, data, method) in CASES.items():
             if dj.get(key) != sb.get(key):
                 print(f"  {key}:\n    django   {json.dumps(dj.get(key), sort_keys=True)[:1500]}\n"
                       f"    supabase {json.dumps(sb.get(key), sort_keys=True)[:1500]}")
-print(f"status parity: {ok}/{ok + bad} match")
+    if name in REFUSED_UNCHANGED:
+        for engine, res in (("django", dj), ("supabase", sb)):
+            moved = res["answer"][0] not in (400, 403) or not all(res["unchanged"].values())
+            if moved:
+                bad += 1
+                print(f"REFUSAL CHANGED DATA {name} ({engine}): {res['answer'][0]} {res['unchanged']}")
+print(f"status parity: {ok}/{len(CASES)} match")
+print(f"refusals that left status, history, stock and audit untouched: {len(REFUSED_UNCHANGED)} cases checked")
 
 handed = 0
 TO_DJANGO["photo link key not copied yet"] = ONE("boss", "@upload", {"status": "CONFIRMED"})

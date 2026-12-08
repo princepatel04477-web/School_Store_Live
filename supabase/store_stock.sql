@@ -537,8 +537,9 @@ BEGIN
   INTO v_canon_lines
   FROM jsonb_array_elements(p_data -> 'lines');
 
-  v_hash := encode(digest(
-    v_scope || '|' || lower(COALESCE(v_city::text, '')) || '|' || COALESCE(v_canon_lines, ''),
+  -- pgcrypto lives in "extensions" on Supabase; the store_api wrapper's search_path does not include it.
+  v_hash := encode(extensions.digest(
+    convert_to(v_scope || '|' || lower(COALESCE(v_city::text, '')) || '|' || COALESCE(v_canon_lines, ''), 'UTF8'),
     'sha256'
   ), 'hex');
 

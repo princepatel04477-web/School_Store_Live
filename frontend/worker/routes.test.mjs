@@ -546,4 +546,25 @@ for (const mockFetch of [
   }
 }
 
+// Status changes: Supabase's 400 for a fulfilment status (MANAGED_STATUSES) reaches the caller as 400 and
+// is never retried on Django (mocked answer; supabase/worker_real_sql.py runs the real SQL).
+{
+  const refusal = { status: ['Use the fulfilment workflow to update this status.'] };
+  for (const [method, path, body, fn] of [
+    ['PATCH', `/api/orders/${ORDER}/`, { status: 'PACKED' }, 'order_set_status'],
+    ['POST', '/api/orders/bulk-status/', { order_ids: [ORDER], status: 'DELIVERED' }, 'order_bulk_status'],
+  ]) {
+    const seen = [];
+    globalThis.fetch = async (url) => {
+      seen.push(String(url));
+      return new Response(JSON.stringify({ status: 400, body: refusal }), { status: 200 });
+    };
+    r = await call(method, path, { auth: ES, flags: { sb_status: 'on' }, body: JSON.stringify(body) });
+    assert.deepEqual(seen, [`${SB}/rpc/${fn}`]);
+    assert.equal(r.res.status, 400);
+    assert.equal(r.res.headers.get('x-served-by'), 'supabase');
+    assert.deepEqual(JSON.parse(r.text), refusal);
+  }
+}
+
 console.log('worker route checks: all passed');

@@ -266,3 +266,80 @@ for name, (page, who, params, target) in CASES.items():
                 print(f"  step {i}\n    django   {json.dumps(a, sort_keys=True)[:1500]}\n    supabase {json.dumps(b, sort_keys=True)[:1500]}")
                 break
 print(f"PARENT PARITY: {same} same, {different} different, out of {len(CASES)} scenarios")
+
+
+# One synthetic order read by its parent at each fulfilment stage, then by staff and by another parent.
+# ParentOrderDetailSerializer is the contract: these keys and nothing staff-only.
+PARENT_KEYS = {"id", "order_number", "student", "student_name", "school_name", "status", "payment_view",
+               "payment_status", "fulfillment_type", "payment_method", "subtotal", "total", "items",
+               "status_events", "tracking", "created_at", "updated_at"}
+STAFF_ONLY = {"placed_by", "payer", "parent", "delivery_details", "razorpay_order_id", "razorpay_payment_id",
+              "payment_attempts", "payment_reviews", "last_attempt_failed", "student_gr", "school_code", "city",
+              "city_name", "placed_by_role"}
+ARTICLE = "EP 987654321 IN"
+
+
+def stages():
+    from orders.models import OrderStatusEvent, Shipment, ShipmentCorrection
+    out = []
+    try:
+        with transaction.atomic():
+            fx = fixture()
+            parent, staff = fx["users"]["parent"], fx["users"]["admin"]
+            o = fx["orders"][1]  # the parent's COD order, home delivery
+            Order.objects.filter(pk=o.pk).update(status="PACKED")
+            OrderStatusEvent.objects.create(order=o, status="PACKED", changed_by=staff, note="Staff-only packing note")
+
+            def read(label, who=parent):
+                # Both backends read the same rows at the same moment: no time masking needed.
+                ds, db = call("django", "order", who, {}, str(o.pk))
+                ss, sb = call("supabase", "order", who, {}, str(o.pk))
+                out.append([label, (ds, norm(db, fx["names"])), (ss, norm(sb, fx["names"]))])
+
+            read("before dispatch")
+            shipment = Shipment.objects.create(order=o, article_number=ARTICLE, article_key="ep987654321in",
+                                               booked_by=staff)
+            Order.objects.filter(pk=o.pk).update(status="DISPATCHED")
+            OrderStatusEvent.objects.create(order=o, status="DISPATCHED", changed_by=staff,
+                                            note="Handed to India Post by staff")
+            read("after home-delivery dispatch")
+            ShipmentCorrection.objects.create(shipment=shipment, previous_number=ARTICLE, article_number="EP111222333IN",
+                                              reason="Staff-only correction reason", changed_by=staff)
+            Shipment.objects.filter(pk=shipment.pk).update(article_number="EP111222333IN", article_key="ep111222333in")
+            read("after article correction")
+            Order.objects.filter(pk=o.pk).update(status="DELIVERED")
+            OrderStatusEvent.objects.create(order=o, status="DELIVERED", changed_by=staff, note="Delivered")
+            read("delivered")
+            read("staff view of the same order", staff)
+            read("another parent", fx["users"]["other_parent"])
+            Order.objects.filter(pk=o.pk).update(fulfillment_type="SCHOOL_PICKUP")
+            read("school pickup (a booking row exists but must not show)")
+            pickup = fx["orders"][7]  # the parent's branch order, school pickup, never booked
+            Order.objects.filter(pk=pickup.pk).update(fulfillment_type="SCHOOL_PICKUP", status="DELIVERED")
+            o = pickup
+            read("school pickup order")
+            raise Rollback
+    except Rollback:
+        pass
+    return out
+
+
+d_st = stages()
+stage_ok = 0
+for label, (ds, db), (ss, sb) in d_st:
+    match = (ds, db) == (ss, sb) or (ss == 0 and ds in (403, 404))
+    keys = sorted(db) if isinstance(db, dict) else db
+    print(f"STAGE {label}: django {ds} / supabase {ss} {'same' if match else 'DIFFERENT'}")
+    if isinstance(db, dict) and ds == 200 and label != "staff view of the same order":
+        extra, missing = set(db) - PARENT_KEYS, PARENT_KEYS - set(db)
+        leaked = STAFF_ONLY & set(sb if isinstance(sb, dict) else {})
+        print(f"  keys {keys}")
+        print(f"  tracking django {db.get('tracking')} / supabase {sb.get('tracking') if isinstance(sb, dict) else sb}")
+        print(f"  events {db.get('status_events')}")
+        if extra or missing or leaked:
+            match = False
+            print(f"  CONTRACT extra={sorted(extra)} missing={sorted(missing)} supabase_leaks={sorted(leaked)}")
+    if not match:
+        print(f"    django   {json.dumps(db, sort_keys=True)[:1500]}\n    supabase {json.dumps(sb, sort_keys=True)[:1500]}")
+    stage_ok += match
+print(f"PARENT ORDER STAGES: {stage_ok}/{len(d_st)} same")

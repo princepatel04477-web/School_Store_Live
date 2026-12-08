@@ -125,3 +125,158 @@ class FulfilmentTests(RazorpayTestBase):
                 if order_status == Order.Status.CANCELLED:
                     self.assertEqual(response.data["code"], "PAYMENT_REVIEW_OPEN")
                     self.assertFalse(hasattr(order, "packing"))
+
+
+PARENT_DETAIL_KEYS = {
+    "id", "order_number", "student", "student_name", "school_name", "status", "payment_view", "payment_status",
+    "fulfillment_type", "payment_method", "subtotal", "total", "items", "status_events", "tracking",
+    "created_at", "updated_at",
+}
+
+
+class GenericStatusCannotSkipFulfilmentTests(RazorpayTestBase):
+    """PATCH/PUT /api/orders/<id>/ and bulk-status refuse MANAGED_STATUSES; /api/fulfilment/ still works."""
+
+    def setUp(self):
+        super().setUp()
+        self.staff = APIClient()
+        self.staff.force_authenticate(self.city_admin)
+        self.boss_client = APIClient()
+        self.boss_client.force_authenticate(self.boss)
+
+    def snapshot(self, orders):
+        from common.models import AuditLog
+        ids = [o.pk for o in orders]
+        return (
+            dict(Order.objects.filter(pk__in=ids).values_list("pk", "status")),
+            list(OrderStatusEvent.objects.filter(order_id__in=ids).order_by("pk").values_list("pk", "status", "note")),
+            AuditLog.objects.filter(target_id__in=[str(i) for i in ids]).count(),
+            self.stock(),
+        )
+
+    def cod(self, status=Order.Status.PLACED, **extra):
+        return self.make_order(payment_method=Order.PaymentMethod.CASH_ON_DELIVERY, status=status, **extra)
+
+    def act(self, order, command, data=None, client=None):
+        return (client or self.staff).post(
+            reverse("fulfilment-action", args=[order.pk, command]), data or {}, format="json",
+        )
+
+    def test_single_update_refuses_every_fulfilment_status_without_writing(self):
+        cases = (
+            (Order.Status.CONFIRMED, Order.Status.PROCESSING, {}),
+            (Order.Status.PROCESSING, Order.Status.PACKED, {}),
+            (Order.Status.PACKED, Order.Status.DISPATCHED, {}),
+            (Order.Status.DISPATCHED, Order.Status.DELIVERED, {}),
+            (Order.Status.PACKED, Order.Status.DELIVERED, {"fulfillment_type": Order.FulfillmentType.SCHOOL_PICKUP}),
+        )
+        for start, target, extra in cases:
+            for client, method in ((self.staff, "patch"), (self.boss_client, "put")):
+                with self.subTest(start=start, target=target, method=method):
+                    order = self.cod(start, **extra)
+                    before = self.snapshot([order])
+                    response = getattr(client, method)(
+                        reverse("order-detail", args=[order.pk]), {"status": target}, format="json",
+                    )
+                    self.assertEqual(response.status_code, 400, response.content)
+                    self.assertEqual(response.json(), {"status": ["Use the fulfilment workflow to update this status."]})
+                    self.assertEqual(self.snapshot([order]), before)
+
+    def test_illegal_or_unpaid_moves_keep_their_own_reason(self):
+        home_packed = self.cod(Order.Status.PACKED)
+        response = self.staff.patch(reverse("order-detail", args=[home_packed.pk]), {"status": "DELIVERED"}, format="json")
+        self.assertEqual(response.json(), {"status": ["Home delivery orders must be dispatched first."]})
+        refunded = self.cod(payment_status=Order.PaymentStatus.REFUNDED)
+        response = self.staff.patch(reverse("order-detail", args=[refunded.pk]), {"status": "CONFIRMED"}, format="json")
+        self.assertEqual(response.json(), {"status": ["A refunded order cannot move through fulfilment."]})
+
+    def test_bulk_with_a_fulfilment_status_refuses_the_whole_mixed_request(self):
+        orders = [self.cod(s) for s in (Order.Status.PLACED, Order.Status.CONFIRMED, Order.Status.PROCESSING,
+                                         Order.Status.PACKED, Order.Status.DELIVERED)]
+        for target in ("PROCESSING", "PACKED", "DISPATCHED", "DELIVERED"):
+            with self.subTest(target=target):
+                before = self.snapshot(orders)
+                response = self.staff.post(reverse("order-bulk-status"), {
+                    "order_ids": [str(o.pk) for o in orders], "status": target, "note": "batch",
+                }, format="json")
+                self.assertEqual(response.status_code, 400, response.content)
+                self.assertEqual(response.json(), {"status": ["Use the fulfilment workflow to update this status."]})
+                self.assertEqual(self.snapshot(orders), before)
+
+    def test_unmanaged_moves_still_work_single_and_bulk(self):
+        placed = self.cod()
+        response = self.staff.patch(reverse("order-detail", args=[placed.pk]), {"status": "CONFIRMED"}, format="json")
+        self.assertEqual(response.status_code, 200, response.content)
+        dispatched = self.cod(Order.Status.DISPATCHED)
+        response = self.boss_client.put(reverse("order-detail", args=[dispatched.pk]), {"status": "RETURNED"}, format="json")
+        self.assertEqual(response.status_code, 200, response.content)
+
+        movable = [self.cod(), self.cod(Order.Status.PROCESSING)]
+        stuck = self.cod(Order.Status.DISPATCHED)
+        response = self.staff.post(reverse("order-bulk-status"), {
+            "order_ids": [str(o.pk) for o in (*movable, stuck)], "status": "CANCELLED",
+        }, format="json")
+        self.assertEqual(response.status_code, 200, response.content)
+        body = response.json()
+        self.assertEqual(body["updated_count"], 2)
+        self.assertEqual(body["skipped_ids"], [str(stuck.pk)])
+        self.assertEqual(body["skipped_reasons"][str(stuck.pk)], "An order that is DISPATCHED cannot move to CANCELLED.")
+        from inventory.models import StockMovement
+        cancelled = StockMovement.objects.filter(reason="ORDER_CANCELLED")
+        self.assertEqual(sorted(cancelled.values_list("reference_order_id", flat=True)),
+                         sorted(o.pk for o in movable))
+        stuck.refresh_from_db()
+        self.assertEqual(stuck.status, Order.Status.DISPATCHED)
+        self.assertEqual(OrderStatusEvent.objects.filter(order=stuck).count(), 0)
+
+    def test_staff_claim_pack_dispatch_and_deliver_with_parent_tracking(self):
+        order = self.cod()
+        parent_url = reverse("order-detail", args=[order.pk])
+
+        before = self.parent_client.get(parent_url).json()
+        self.assertEqual(set(before), PARENT_DETAIL_KEYS)
+        self.assertIsNone(before["tracking"])
+
+        school_admin = APIClient()
+        school_admin.force_authenticate(self.school_admin)
+        self.assertEqual(self.act(order, "claim", client=school_admin).status_code, 403)
+
+        steps = (
+            ("claim", {}, Order.Status.PROCESSING),
+            ("confirm", {"item_id": str(order.items.get().pk), "confirmed": True}, Order.Status.PROCESSING),
+            ("pack", {}, Order.Status.PACKED),
+            ("handover", {"article_number": "EP123456789IN", "receipt_confirmed": True}, Order.Status.DISPATCHED),
+        )
+        for command, data, expected in steps:
+            response = self.act(order, command, data)
+            self.assertEqual(response.status_code, 200, response.content)
+            self.assertEqual(response.json()["status"], expected)
+
+        shipment = Shipment.objects.get(order=order)
+        dispatched = self.parent_client.get(parent_url).json()
+        self.assertEqual(set(dispatched), PARENT_DETAIL_KEYS)
+        self.assertEqual(dispatched["status"], Order.Status.DISPATCHED)
+        self.assertEqual(dispatched["tracking"]["article_number"], "EP123456789IN")
+        self.assertEqual(dispatched["tracking"]["booked_at"],
+                         shipment.booked_at.isoformat().replace("+00:00", "Z"))
+        self.assertTrue(all(set(event) == {"status", "timestamp"} for event in dispatched["status_events"]))
+
+        response = self.act(order, "deliver")
+        self.assertEqual(response.status_code, 200, response.content)
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.DELIVERED)
+        self.assertEqual(
+            list(OrderStatusEvent.objects.filter(order=order).order_by("timestamp").values_list("status", flat=True)),
+            ["PROCESSING", "PACKED", "DISPATCHED", "DELIVERED"],
+        )
+        delivered = self.parent_client.get(parent_url).json()
+        self.assertEqual(delivered["tracking"]["article_number"], "EP123456789IN")
+
+        staff_view = self.staff.get(parent_url).json()
+        self.assertIn("payment_reviews", staff_view)
+        self.assertNotIn("tracking", staff_view)
+
+        other_parent = User.objects.create_user(username="other-parent-day3", role="PARENT", city=self.city)
+        outsider = APIClient()
+        outsider.force_authenticate(other_parent)
+        self.assertEqual(outsider.get(parent_url).status_code, 404)

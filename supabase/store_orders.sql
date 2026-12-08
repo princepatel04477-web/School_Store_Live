@@ -601,7 +601,7 @@ BEGIN
         RETURN store_pay._ret(403, '{"detail": "That idempotency key belongs to another account."}');
       END IF;
       IF store_pay._has_private_upload(existing.id) THEN RETURN store_pay._to_django(); END IF;
-      RETURN store_pay._ret(201, store_pay.order_detail(existing.id));
+      RETURN store_pay._ret(201, store_pay.order_detail_for(existing.id, u.role));
     END IF;
   END IF;
 
@@ -711,7 +711,7 @@ BEGIN
         RETURN store_pay._ret(403, '{"detail": "That idempotency key belongs to another account."}');
       END IF;
       IF store_pay._has_private_upload(existing.id) THEN RETURN store_pay._to_django(); END IF;
-      RETURN store_pay._ret(201, store_pay.order_detail(existing.id));
+      RETURN store_pay._ret(201, store_pay.order_detail_for(existing.id, u.role));
     END IF;
 
     -- conditional debit, never read-modify-write; a lost race rolls this block back
@@ -798,7 +798,7 @@ BEGIN
     RETURN store_pay._ret(400, jsonb_build_object('items', SQLERRM));
   END;
 
-  RETURN store_pay._ret(201, store_pay.order_detail(new_id));
+  RETURN store_pay._ret(201, store_pay.order_detail_for(new_id, u.role));
 END $$;
 
 CREATE OR REPLACE FUNCTION store_pay.order_quote(p_data jsonb) RETURNS json LANGUAGE sql AS $$

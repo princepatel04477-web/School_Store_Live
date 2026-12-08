@@ -39,28 +39,42 @@ CREATE OR REPLACE FUNCTION store_pay._targets(p_from text) RETURNS text[] LANGUA
     WHEN 'PENDING'    THEN ARRAY['CONFIRMED', 'PROCESSING', 'PACKED', 'CANCELLED']
     WHEN 'CONFIRMED'  THEN ARRAY['PROCESSING', 'PACKED', 'CANCELLED']
     WHEN 'PROCESSING' THEN ARRAY['PACKED', 'CANCELLED']
-    WHEN 'PACKED'     THEN ARRAY['DISPATCHED', 'CANCELLED']
+    WHEN 'PACKED'     THEN ARRAY['DISPATCHED', 'DELIVERED', 'CANCELLED']
     WHEN 'DISPATCHED' THEN ARRAY['DELIVERED', 'RETURNED']
     WHEN 'SHIPPED'    THEN ARRAY['DELIVERED', 'RETURNED']
     WHEN 'DELIVERED'  THEN ARRAY['RETURNED']
     ELSE ARRAY[]::text[] END
 $$;
 
--- can_transition_order: '' when the order may move, otherwise Django's reason.
+-- orders/fulfilment.py MANAGED_STATUSES: only the fulfilment workflow (/api/fulfilment/, Django) may move
+-- an order into these. The generic single and bulk status changes refuse them.
+CREATE OR REPLACE FUNCTION store_pay._managed_statuses() RETURNS text[] LANGUAGE sql IMMUTABLE AS $$
+  SELECT ARRAY['PROCESSING', 'PACKED', 'DISPATCHED', 'DELIVERED']
+$$;
+
+-- can_transition_order with payment_rules.packing_decision: '' when the order may move, otherwise Django's reason.
 CREATE OR REPLACE FUNCTION store_pay._move_reason(o public.orders_order, p_new text) RETURNS text
 LANGUAGE sql STABLE AS $$
   SELECT CASE
     WHEN NOT (p_new = ANY (store_pay._targets(o.status)))
       THEN format('An order that is %s cannot move to %s.', o.status, p_new)
-    WHEN o.payment_method = 'ONLINE'
-         AND p_new IN ('CONFIRMED', 'PROCESSING', 'PACKED', 'DISPATCHED', 'DELIVERED')
-         AND o.payment_status <> 'PAID'
+    WHEN o.status = 'PACKED' AND p_new = 'DELIVERED' AND o.fulfillment_type <> 'SCHOOL_PICKUP'
+      THEN 'Home delivery orders must be dispatched first.'
+    WHEN p_new NOT IN ('CONFIRMED', 'PROCESSING', 'PACKED', 'DISPATCHED', 'DELIVERED')
+      THEN ''
+    WHEN o.payment_status = 'REFUNDED'
+      THEN 'A refunded order cannot move through fulfilment.'
+    WHEN o.payment_method = 'ONLINE' AND o.payment_status <> 'PAID'
       THEN format('Online orders must be PAID before moving to %s (currently %s).', p_new, o.payment_status)
     WHEN o.payment_method = 'ONLINE'
-         AND p_new IN ('CONFIRMED', 'PROCESSING', 'PACKED', 'DISPATCHED', 'DELIVERED')
          AND EXISTS (SELECT 1 FROM public.orders_paymentreview r WHERE r.order_id = o.id AND r.resolved_at IS NULL)
       THEN format('Order %s has an open review item and cannot move to %s.', o.order_number, p_new)
     ELSE '' END
+$$;
+
+-- OrderViewSet._change_status: the 400 Django sends for a fulfilment status, after its one-order check.
+CREATE OR REPLACE FUNCTION store_pay._managed_refusal() RETURNS jsonb LANGUAGE sql IMMUTABLE AS $$
+  SELECT jsonb_build_object('status', jsonb_build_array('Use the fulfilment workflow to update this status.'))
 $$;
 
 -- The lines _restock puts back: each item, at the city its stock was taken from (ORDER_PLACED movement).
@@ -202,6 +216,9 @@ BEGIN
   IF reason <> '' THEN
     RETURN store_pay._ret(400, jsonb_build_object('status', jsonb_build_array(reason)));
   END IF;
+  IF new_status = ANY (store_pay._managed_statuses()) THEN
+    RETURN store_pay._ret(400, store_pay._managed_refusal());
+  END IF;
 
   moved := store_pay._apply_status(ARRAY[o.id], new_status, u, inp ->> 'note');
   IF cardinality(moved) = 0 THEN
@@ -262,6 +279,10 @@ BEGIN
     IF reason <> '' THEN
       RETURN store_pay._ret(400, jsonb_build_object('status', jsonb_build_array(reason)));
     END IF;
+  END IF;
+  -- A fulfilment status refuses the whole request: no order moves, however many could.
+  IF new_status = ANY (store_pay._managed_statuses()) THEN
+    RETURN store_pay._ret(400, store_pay._managed_refusal());
   END IF;
 
   moved := store_pay._apply_status(ARRAY(SELECT (v).id FROM unnest(visible) v), new_status, u, inp ->> 'note');

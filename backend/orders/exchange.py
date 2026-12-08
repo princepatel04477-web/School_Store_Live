@@ -21,7 +21,7 @@ from django.utils import timezone
 
 from catalog.models import ProductVariant
 from inventory.models import StockMovement
-from inventory.services import apply_stock_movement, stock_flags, InsufficientStockError
+from inventory.services import apply_stock_movement, order_stock_cities, stock_flags, InsufficientStockError
 from .models import (
     Order,
     OrderItem,
@@ -32,6 +32,15 @@ from .models import (
 )
 
 IST = zoneinfo.ZoneInfo("Asia/Kolkata")
+
+
+def exchange_stock_city(order):
+    """The stock pool this order was sold from (India stock or its city), as cancellation and expiry use.
+
+    Checkout debits sales_stock_city(); reserving or returning exchange stock against order.city_id
+    instead would miss that pool (a false SIZE_SOLD_OUT) and park returns where nothing sells them.
+    """
+    return order_stock_cities([order.pk]).get(order.pk, order.city_id)
 
 
 class SizeSoldOutError(ValidationError):
@@ -193,7 +202,7 @@ def get_order_exchange_summary(order: Order, user) -> dict:
 
         # Available sibling variants with stock flags
         variant_ids = [v.id for v in active_variants]
-        flags = stock_flags(order.city_id, variant_ids)
+        flags = stock_flags(exchange_stock_city(order), variant_ids)
 
         sizes_info = []
         for v in active_variants:
@@ -427,7 +436,7 @@ def create_size_exchange_request(
         try:
             apply_stock_movement(
                 variant=target_variant,
-                city_id=locked_order.city_id,
+                city_id=exchange_stock_city(locked_order),
                 quantity_change=-quantity,
                 reason=StockMovement.Reason.EXCHANGE_RESERVE,
                 reference_order=locked_order,
@@ -436,7 +445,7 @@ def create_size_exchange_request(
         except InsufficientStockError:
             # Sells out while submitting: 409 {code: "SIZE_SOLD_OUT", sizes: [...]}
             active_variants = list(product.variants.filter(active=True))
-            flags = stock_flags(locked_order.city_id, [v.id for v in active_variants])
+            flags = stock_flags(exchange_stock_city(locked_order), [v.id for v in active_variants])
             sizes_data = [
                 {
                     "variant_id": str(v.id),
@@ -494,7 +503,7 @@ def withdraw_size_exchange_request(request_obj: SizeExchangeRequest, user) -> Si
         if req.reservation == SizeExchangeRequest.Reservation.HELD:
             apply_stock_movement(
                 variant=req.target_variant,
-                city_id=req.order.city_id,
+                city_id=exchange_stock_city(req.order),
                 quantity_change=req.quantity,
                 reason=StockMovement.Reason.EXCHANGE_RELEASE,
                 reference_order=req.order,
@@ -626,7 +635,7 @@ def review_size_exchange_request(
                 try:
                     apply_stock_movement(
                         variant=req.target_variant,
-                        city_id=order.city_id,
+                        city_id=exchange_stock_city(order),
                         quantity_change=-req.quantity,
                         reason=StockMovement.Reason.EXCHANGE_RESERVE,
                         reference_order=order,
@@ -654,7 +663,7 @@ def review_size_exchange_request(
                 if not req.is_restocked and from_var:
                     apply_stock_movement(
                         variant=from_var,
-                        city_id=order.city_id,
+                        city_id=exchange_stock_city(order),
                         quantity_change=req.quantity,
                         reason=StockMovement.Reason.RETURN,
                         reference_order=order,
@@ -681,7 +690,7 @@ def review_size_exchange_request(
                 # Release the replacement once
                 apply_stock_movement(
                     variant=req.target_variant,
-                    city_id=order.city_id,
+                    city_id=exchange_stock_city(order),
                     quantity_change=req.quantity,
                     reason=StockMovement.Reason.EXCHANGE_RELEASE,
                     reference_order=order,
@@ -695,7 +704,7 @@ def review_size_exchange_request(
                 if from_var:
                     StockMovement.objects.create(
                         variant=from_var,
-                        city_id=order.city_id,
+                        city_id=exchange_stock_city(order),
                         school_id=order.school_id,
                         quantity_change=0,
                         reason=StockMovement.Reason.DAMAGE,
@@ -794,7 +803,7 @@ def review_size_exchange_request(
             if req.reservation == SizeExchangeRequest.Reservation.HELD:
                 apply_stock_movement(
                     variant=req.target_variant,
-                    city_id=order.city_id,
+                    city_id=exchange_stock_city(order),
                     quantity_change=req.quantity,
                     reason=StockMovement.Reason.EXCHANGE_RELEASE,
                     reference_order=order,
@@ -821,7 +830,7 @@ def review_size_exchange_request(
             if req.is_restocked and from_var:
                 apply_stock_movement(
                     variant=from_var,
-                    city_id=order.city_id,
+                    city_id=exchange_stock_city(order),
                     quantity_change=-req.quantity,
                     reason=StockMovement.Reason.ADJUSTMENT,
                     reference_order=order,
