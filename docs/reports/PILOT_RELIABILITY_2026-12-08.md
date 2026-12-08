@@ -133,3 +133,27 @@ The Worker's "real SQL" column used the real Worker code against a local stand-i
 2. Staging has no worker or beat and runs tasks inline, so expiry can't be rehearsed there.
 3. Razorpay test mode is still not exercised end to end: provider fetch during expiry, webhooks, and a late capture after release. All Razorpay checks so far were mocked.
 4. Option to decide: run the worker in event-loop mode (Linux or WSL), or keep accepting stranded messages and rely on the sweep.
+
+## Staging run (added after deployment, 2026-12-08 12:40 IST)
+
+With your authorization, `pilot/reliability-hardening` was pushed and deployed to the Coolify test copy with `/opt/supabase-setup/staging/coolify-deploy.sh pilot/reliability-hardening` (deployment `niixewaeer6fukxhed2wf5xj`, finished in about 210 s).
+
+- **Revision:** `SOURCE_COMMIT=eca18bd`, `COOLIFY_BRANCH=pilot/reliability-hardening`. Startup migrated `store_staging` (inventory 0004 and 0005, orders 0017 and 0018) and printed "No store_api schema here", so staging has no Supabase RPC layer.
+- **What served each request:** Django (gunicorn) for every request. There is no Worker and no PostgREST.
+- **Synthetic COD journey over HTTP** from this PC over Tailscale, with an Android phone user agent: **18/18** for order `ORD-321AA6953A2F4E3C`.
+  1. Stock recorded: 30: 10, 32: 10 in INDIA-STOCK.
+  2. COD order placed: **201**.
+  3. Refresh: **200**.
+  4. Claim, confirm and pack: **200** each.
+  5. Generic `PATCH DELIVERED`: **400**.
+  6. Handover with `EG796713789IN`: **200**.
+  7. Parent tracking view: **200**, showing the article number and `booked_at`, with no staff fields.
+  8. Another parent: **404**.
+  9. Deliver: **200**.
+  10. Exchange 30→32: request **201**, then set-handover, approve, receive and complete, **200** each.
+- **Database afterwards:**
+  - Events: PLACED, PROCESSING, PACKED, DISPATCHED, DELIVERED.
+  - Shipment `EG796713789IN`. Exchange COMPLETED.
+  - Movements, all in INDIA-STOCK: `30 −1 ORDER_PLACED`, `32 −1 EXCHANGE_RESERVE`, `30 +1 RETURN`.
+  - Stock 30: 10, 32: 9. `payment_status` is still PENDING, because nothing records COD cash.
+- **Still not covered on staging:** the Supabase RPC route and the Worker. The online-payment expiry drill can't run either, because there is still no worker or beat and `CELERY_TASK_ALWAYS_EAGER=1`.
