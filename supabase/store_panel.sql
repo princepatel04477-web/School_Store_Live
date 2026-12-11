@@ -557,6 +557,8 @@ CREATE OR REPLACE FUNCTION store_pay._student_row(s public.schools_student) RETU
     'photo_consent_at', store_pay._iso_local(s.photo_consent_at), 'blood_group', s.blood_group,
     'father_or_guardian_name', s.father_or_guardian_name, 'address', s.address,
     'approval_status', s.approval_status, 'source', s.source, 'active', s.active,
+    'id_card_sent_at', store_pay._iso_local(s.id_card_sent_at),
+    'id_card_status', CASE WHEN s.id_card_sent_at IS NULL THEN 'NOT_SENT' ELSE 'SENT' END,
     'created_at', store_pay._iso_local(s.created_at))
     || CASE WHEN pa.id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object(
          'parent_name', btrim(pa.first_name || ' ' || pa.last_name), 'parent_phone', pa.phone) END

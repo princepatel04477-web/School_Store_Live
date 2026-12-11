@@ -519,4 +519,75 @@ for (const mockFetch of [
   });
 }
 
+// ---- Phase 6: ID cards when sb_idcards is on ----
+globalThis.fetch = async (url, init = {}) => {
+  calls.push({ url: String(url), init });
+  if (String(url).startsWith(SB)) return new Response(JSON.stringify({ status: 200, body: { from: 'supabase' } }), { status: 200 });
+  return new Response(JSON.stringify({ from: 'django' }), { status: 200, headers: { 'content-type': 'application/json' } });
+};
+{
+  const ID_ON = { sb_idcards: 'on' };
+  const REQ = '22222222-3333-4444-8555-666666666666';
+  // List: filters and paging pass through as one JSON body
+  let t = await call('GET', `/api/id-card-requests/?school=${CITY}&status=NEW&page=2`, { auth: ES, flags: ID_ON });
+  assert.equal(t.calls[0].url, `${SB}/rpc/idcard_list`);
+  let a = JSON.parse(t.calls[0].init.body);
+  assert.deepEqual(a.filters, { school: CITY, status: 'NEW' });
+  assert.equal(a.page, '2');
+  assert.equal(a.page_size, '');
+  assert.ok(a.base.endsWith(`/api/id-card-requests/?school=${CITY}&status=NEW&page=2`));
+  assert.equal(t.res.headers.get('x-served-by'), 'supabase');
+  // One request, status change, send, classes
+  t = await call('GET', `/api/id-card-requests/${REQ}/`, { auth: ES, flags: ID_ON });
+  assert.deepEqual(JSON.parse(t.calls[0].init.body), { id: REQ });
+  t = await call('POST', `/api/id-card-requests/${REQ}/status/`, { auth: ES, flags: ID_ON, body: JSON.stringify({ status: 'PRINTING' }) });
+  assert.equal(t.calls[0].url, `${SB}/rpc/idcard_set_status`);
+  assert.deepEqual(JSON.parse(t.calls[0].init.body), { id: REQ, data: { status: 'PRINTING' } });
+  t = await call('POST', '/api/id-card-requests/', { auth: ES, flags: ID_ON, body: JSON.stringify({ student_ids: [ORDER] }) });
+  assert.deepEqual(JSON.parse(t.calls[0].init.body), { data: { student_ids: [ORDER] } });
+  assert.equal(t.res.status, 200);
+  t = await call('GET', `/api/id-office/classes/?school=${CITY}`, { auth: ES, flags: ID_ON });
+  assert.equal(t.calls[0].url, `${SB}/rpc/office_classes`);
+  t = await call('DELETE', `/api/id-office/classes/${REQ}/`, { auth: ES, flags: ID_ON });
+  assert.equal(t.calls[0].url, `${SB}/rpc/office_class_remove`);
+  t = await call('GET', '/api/id-office/schools/?search=kv&has_new=1', { auth: ES, flags: ID_ON });
+  assert.deepEqual(JSON.parse(t.calls[0].init.body).filters, { search: 'kv', has_new: '1' });
+  // Django: switch off, Django token, odd params, photos, teachers, bad JSON, a CSV answer without a file
+  for (const [method, path, opts] of [
+    ['GET', '/api/id-card-requests/', { auth: ES }],
+    ['GET', '/api/id-card-requests/', { auth: HS, flags: ID_ON }],
+    ['GET', '/api/id-card-requests/?school=X', { auth: ES, flags: ID_ON }],
+    ['GET', '/api/id-card-requests/?ordering=x', { auth: ES, flags: ID_ON }],
+    ['GET', `/api/id-card-requests/${REQ}/?x=1`, { auth: ES, flags: ID_ON }],
+    ['GET', '/api/id-office/teachers/', { auth: ES, flags: ID_ON }],
+    ['POST', '/api/id-card-requests/', { auth: ES, flags: ID_ON, body: '{bad' }],
+    ['POST', '/api/id-card-requests/', { auth: ES, flags: ID_ON, body: '[1]' }],
+    ['PATCH', `/api/id-card-requests/${REQ}/`, { auth: ES, flags: ID_ON, body: '{}' }],
+    ['GET', `/api/id-card-requests/${REQ}/csv/`, { auth: ES, flags: ID_ON }],
+  ]) {
+    t = await call(method, path, opts);
+    assert.ok(t.calls.at(-1).url.startsWith(DJ), `${method} ${path} should reach Django`);
+  }
+  // The student list takes the ID card filter
+  t = await call('GET', '/api/students/?id_card=not_sent', { auth: ES, flags: { sb_reads: 'on' } });
+  assert.equal(new URL(t.calls[0].url).pathname, '/rpc/student_list');
+  assert.ok(t.calls[0].url.includes('not_sent') || String(t.calls[0].init.body || '').includes('not_sent'));
+  t = await call('GET', '/api/students/?id_card=maybe', { auth: ES, flags: { sb_reads: 'on' } });
+  assert.ok(t.calls.at(-1).url.startsWith(DJ));
+}
+// A write Supabase did not confirm is never sent on to Django
+{
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).startsWith(SB)) throw new Error('down');
+    return real(url, init);
+  };
+  const t = await call('POST', '/api/id-card-requests/', { auth: ES, flags: { sb_idcards: 'on' }, body: JSON.stringify({ student_ids: [ORDER] }) });
+  assert.equal(t.res.status, 503);
+  assert.equal(t.calls.filter((c) => c.url.startsWith(DJ)).length, 0);
+  const g = await call('GET', '/api/id-card-requests/', { auth: ES, flags: { sb_idcards: 'on' } });
+  assert.ok(g.calls.at(-1).url.startsWith(DJ));
+  globalThis.fetch = real;
+}
+
 console.log('worker route checks: all passed');

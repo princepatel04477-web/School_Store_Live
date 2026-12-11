@@ -157,6 +157,9 @@ LANGUAGE sql STABLE AS $$
          OR upper(s.gr_number) LIKE upper(replace(replace(replace(f ->> 'search', '\', '\\'), '%', '\%'), '_', '\_')) || '%')
     AND (coalesce(f ->> 'approval_status', '') = '' OR s.approval_status = f ->> 'approval_status')
     AND (coalesce(f ->> 'pending', '') NOT IN ('1', 'true', 'True') OR s.approval_status = 'PENDING')
+    -- the ID card marker (the Worker passes all / sent / not_sent only)
+    AND (coalesce(f ->> 'id_card', '') <> 'sent' OR s.id_card_sent_at IS NOT NULL)
+    AND (coalesce(f ->> 'id_card', '') <> 'not_sent' OR s.id_card_sent_at IS NULL)
 $$;
 
 -- GET /api/students/   (StudentPagination: pages of 50 by school, class, section, name)
