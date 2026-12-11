@@ -85,6 +85,24 @@ class IdCardRequestTests(TestCase):
         self.assertEqual({s["name"]: s["id_card_status"] for s in everyone},
                          {"Aarav": "SENT", "Bina": "NOT_SENT", "Chirag": "NOT_SENT"})
 
+    def test_branch_teacher_can_send_on_postgres(self):
+        # Live 2026-12-11: on Postgres the send locked the student rows through an optional
+        # (outer) join to the class and failed with "FOR UPDATE cannot be applied to the nullable side of an
+        # outer join". SQLite ignores row locks, so run this file on Postgres too.
+        teacher_user = User.objects.create_user(
+            username="id_branch_teacher", password="x", role=User.Role.TEACHER,
+            school=self.school, city=self.city, branch=self.branch,
+        )
+        kid = Student.objects.create(
+            name="Esha", gr_number="GR5", class_name="6", section="A",
+            school=self.school, city=self.city, branch=self.branch,
+        )
+        res = self.send(login(teacher_user), kid, note="ID Card Needed")
+        self.assertEqual(res.status_code, 201, res.data)
+        self.assertEqual(res.data["student_count"], 1)
+        kid.refresh_from_db()
+        self.assertIsNotNone(kid.id_card_sent_at)
+
     def test_sending_a_student_twice_is_refused(self):
         teacher = login(self.teacher)
         self.send(teacher, self.a)

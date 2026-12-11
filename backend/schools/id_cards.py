@@ -232,7 +232,7 @@ class IdCardRequestViewSet(viewsets.ReadOnlyModelViewSet):
         with transaction.atomic():
             students = list(
                 apply_user_scope(
-                    Student.objects.select_for_update().filter(id__in=ids, active=True),
+                    Student.objects.select_for_update(of=("self",)).filter(id__in=ids, active=True),
                     user,
                     branch_field="branch_id",
                 ).select_related("grade")
