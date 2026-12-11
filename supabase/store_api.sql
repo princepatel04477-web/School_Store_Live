@@ -22,6 +22,9 @@ END $$;
 CREATE SCHEMA IF NOT EXISTS store_api AUTHORIZATION store_app;
 REVOKE ALL ON SCHEMA store_api FROM PUBLIC;
 GRANT USAGE ON SCHEMA store_api TO store_web;
+-- Signed-in calls (Supabase tokens) run as authenticated: each function grants it EXECUTE on its own,
+-- but none of them can be reached without this.
+GRANT USAGE ON SCHEMA store_api TO authenticated;
 
 SET LOCAL ROLE store_app;
 
