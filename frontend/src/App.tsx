@@ -45,6 +45,7 @@ const CityAdmin = lazy(() => import('./pages/CityAdmin'));
 const BossPanel = lazy(() => import('./pages/BossPanel'));
 const Retailer = lazy(() => import('./pages/Retailer'));
 const AdminPortal = lazy(() => import('./pages/AdminPortal'));
+const IdOffice = lazy(() => import('./pages/IdOffice'));
 
 const OrdersTab = lazy(() =>
   import('./pages/native/OrdersTab').then((m) => ({ default: m.OrdersTab }))
@@ -81,6 +82,8 @@ export const homeFor = (role?: string, cityId?: string | null) =>
     ? (cityId ? '/city' : '/portal')
     : role === 'RETAILER'
     ? '/retailer'
+    : role === 'ID_OFFICE'
+    ? '/id-office'
     : '/school';
 
 function Guard({ children, roles, parentOtp }: { children: ReactNode; roles?: string[]; parentOtp?: boolean }) {
@@ -111,6 +114,7 @@ export default function App() {
     location.pathname.startsWith('/teacher') ||
     location.pathname.startsWith('/retailer') ||
     location.pathname.startsWith('/portal') ||
+    location.pathname.startsWith('/id-office') ||
     location.pathname.startsWith('/parent') ||
     location.pathname.startsWith('/login');
 
@@ -288,6 +292,7 @@ export default function App() {
               <Route path="/teacher/*" element={<Guard roles={['TEACHER', 'SCHOOL_ADMIN']}><Teacher /></Guard>} />
               <Route path="/retailer/*" element={<Guard roles={['RETAILER']}><Retailer /></Guard>} />
               <Route path="/portal/*" element={<Guard roles={['BOSS', 'ADMIN']}><AdminPortal /></Guard>} />
+              <Route path="/id-office/*" element={<Guard roles={['ID_OFFICE', 'BOSS']}><IdOffice /></Guard>} />
 
               {/* Fallback 404 */}
               <Route path="*" element={<NotFoundPage />} />

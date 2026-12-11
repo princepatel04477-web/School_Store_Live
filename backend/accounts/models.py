@@ -27,6 +27,8 @@ class User(AbstractUser):
         TEACHER = "TEACHER", "Teacher"
         PARENT = "PARENT", "Parent"
         RETAILER = "RETAILER", "Retailer"
+        # Our own ID card desk: adds classes, makes teacher logins, receives ID card requests.
+        ID_OFFICE = "ID_OFFICE", "ID Office"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     role = models.CharField(

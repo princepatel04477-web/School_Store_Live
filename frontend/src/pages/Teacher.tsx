@@ -1,10 +1,8 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Link, NavLink, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../auth';
-import { SelectionFlow } from '../components/SelectionFlow';
-import { Cart, type CartItem } from '../components/Store';
-import { api, ApiError, money, portalApi, type Order, type Product } from '../api';
+import { api, ApiError, money, portalApi, type Order } from '../api';
 import { StudentPhoto } from '../components/teacher/StudentPhoto';
 import { TeacherIdCardPreview } from '../components/teacher/TeacherIdCardPreview';
 import {
@@ -15,22 +13,22 @@ import {
   toStandard,
   type TeacherStudent,
 } from '../components/teacher/StudentForm';
+import { IdCardMark, markLineClass } from '../components/idcard/IdCardMark';
+import { IdCardRequestView, RequestRow } from '../components/idcard/IdCardRequestView';
+import { cardCount, idCardRequests, shortDate } from '../components/idcard/idCardRequests';
 import { Skeleton } from '../components/ui/Skeleton';
 import {
   ArrowLeft,
+  Check,
   ChevronRight,
+  Package,
   Receipt,
   SchoolBuilding,
   Search,
-  ShoppingBag,
   SignOut,
   Users,
 } from '../components/ui/icons';
-import type { Fit } from '../data/fit';
 import '../components/teacher/teacher.css';
-
-const CATEGORIES = ['ID Cards', 'Uniform', 'School Shoes', 'Uniform Accessories', 'Stationery'] as const;
-type CategoryTab = (typeof CATEGORIES)[number];
 
 type SchoolClassItem = {
   id: string;
@@ -43,6 +41,7 @@ type SchoolClassItem = {
   label: string;
   student_count?: number;
   photo_count?: number;
+  not_sent_count?: number;
 };
 
 type Page<T> = { results: T[]; next?: string | null; count?: number };
@@ -162,7 +161,7 @@ function useScope(): ScopeCtx {
 const NAV = [
   { to: '/teacher', label: 'Classes', icon: SchoolBuilding, end: true },
   { to: '/teacher/students', label: 'Students', icon: Users, end: false },
-  { to: '/teacher/orders', label: 'Order', icon: ShoppingBag, end: false },
+  { to: '/teacher/orders', label: 'Send', icon: Package, end: false },
   { to: '/teacher/history', label: 'History', icon: Receipt, end: false },
 ];
 
@@ -179,6 +178,7 @@ function TeacherShell({ children }: { children: ReactNode }) {
     : `${scope.schoolName || 'Your school'}${scope.branchName ? `, ${scope.branchName}` : ''}`;
   const isStudentsArea = location.pathname.startsWith('/teacher/student');
   const isOrderArea = location.pathname.startsWith('/teacher/order');
+  const isHistoryArea = location.pathname.startsWith('/teacher/request');
 
   return (
     <div className="tp-app">
@@ -205,7 +205,8 @@ function TeacherShell({ children }: { children: ReactNode }) {
             className={({ isActive }) =>
               isActive ||
               (to === '/teacher/students' && isStudentsArea) ||
-              (to === '/teacher/orders' && isOrderArea)
+              (to === '/teacher/orders' && isOrderArea) ||
+              (to === '/teacher/history' && isHistoryArea)
                 ? 'tp-nav-item is-active'
                 : 'tp-nav-item'
             }
@@ -229,9 +230,11 @@ export default function Teacher() {
           <Route path="classes" element={<ClassesView />} />
           <Route path="students" element={<StudentsView />} />
           <Route path="student/:id" element={<StudentFormPage />} />
-          <Route path="orders" element={<OrderPickerView />} />
-          <Route path="order/:id" element={<TeacherOrder />} />
-          <Route path="history" element={<OrderHistoryView />} />
+          <Route path="orders" element={<SendView />} />
+          {/* ID cards go to the ID office as a request now; old links land on the Send tab. */}
+          <Route path="order/:id" element={<Navigate to="/teacher/orders" replace />} />
+          <Route path="history" element={<HistoryView />} />
+          <Route path="request/:id" element={<RequestPage />} />
           <Route path="*" element={<ClassesView />} />
         </Routes>
       </TeacherShell>
@@ -254,7 +257,7 @@ function ScopePicker() {
           <b>
             {scope.schoolName
               ? `${scope.schoolName}${scope.branchName ? `, ${scope.branchName}` : ''}`
-              : 'Every school (choose one to add classes or students)'}
+              : 'Every school (choose one to add students)'}
           </b>
         </div>
         <button type="button" className="tp-btn tp-btn-sm" onClick={() => setOpen((v) => !v)}>
@@ -354,126 +357,36 @@ function useClasses() {
 
 function ClassesView() {
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
   const scope = useScope();
-  const [showAdd, setShowAdd] = useState(false);
-  const [editing, setEditing] = useState(false);
-  const [newClass, setNewClass] = useState('1');
-  const [newSection, setNewSection] = useState('A');
-  const [message, setMessage] = useState('');
-  const [error, setError] = useState('');
-
   const { data, isLoading } = useClasses();
   const classes = data?.results || [];
-  const needsSchool = scope.allAccess && !scope.schoolId;
-
-  const addClass = useMutation({
-    mutationFn: () =>
-      api<SchoolClassItem>('/classes/', {
-        method: 'POST',
-        body: JSON.stringify({
-          class_name: newClass,
-          section: newSection.trim().toUpperCase() || 'A',
-          ...(scope.schoolId ? { school: scope.schoolId } : {}),
-          ...(scope.branchId ? { branch: scope.branchId } : {}),
-        }),
-      }),
-    onSuccess: (created) => {
-      setError('');
-      setMessage(`Class ${created.label} added.`);
-      // Next likely section: 1A then 1B.
-      const next = String.fromCharCode(Math.min(90, (created.section || 'A').charCodeAt(0) + 1));
-      setNewSection(next);
-      queryClient.invalidateQueries({ queryKey: ['teacher-classes'] });
-    },
-    onError: (err: unknown) => {
-      setMessage('');
-      setError(err instanceof ApiError ? err.message : 'Could not add the class. Check the internet and try again.');
-    },
-  });
-
-  const removeClass = useMutation({
-    mutationFn: (id: string) => api(`/classes/${id}/`, { method: 'DELETE' }),
-    onSuccess: () => {
-      setError('');
-      queryClient.invalidateQueries({ queryKey: ['teacher-classes'] });
-    },
-    onError: (err: unknown) => setError(err instanceof ApiError ? err.message : 'Could not remove the class.'),
-  });
 
   const totals = classes.reduce(
-    (acc, c) => ({ students: acc.students + (c.student_count || 0), photos: acc.photos + (c.photo_count || 0) }),
-    { students: 0, photos: 0 },
+    (acc, c) => ({
+      students: acc.students + (c.student_count || 0),
+      photos: acc.photos + (c.photo_count || 0),
+      notSent: acc.notSent + (c.not_sent_count || 0),
+    }),
+    { students: 0, photos: 0, notSent: 0 },
   );
 
   return (
     <>
       <ScopePicker />
-      <PageHead
-        eyebrow="CLASSES"
-        title="Your classes"
-        action={
-          <button
-            type="button"
-            className="tp-btn tp-btn-primary tp-btn-sm"
-            onClick={() => {
-              setShowAdd((v) => !v);
-              setMessage('');
-              setError('');
-            }}
-          >
-            {showAdd ? 'Close' : '+ Add class'}
-          </button>
-        }
-      />
+      <PageHead eyebrow="CLASSES" title="Your classes" />
 
       {classes.length > 0 && (
         <p className="tp-progress">
           {countLabel(totals.students, 'student')} in {countLabel(classes.length, 'class', 'classes')},{' '}
           {totals.photos} with an ID card photo.
+          {totals.notSent > 0 && (
+            <>
+              {' '}
+              <Link to="/teacher/orders">{countLabel(totals.notSent, 'ID card')} not sent yet.</Link>
+            </>
+          )}
         </p>
       )}
-
-      {showAdd && (
-        <form
-          className="tp-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (needsSchool) {
-              setError('Choose a school at the top first.');
-              return;
-            }
-            addClass.mutate();
-          }}
-        >
-          <b>Add a class and section</b>
-          <div className="tp-row">
-            <label className="tp-field">
-              <span>Class</span>
-              <select value={newClass} onChange={(e) => setNewClass(e.target.value)}>
-                {STANDARDS.map((c) => (
-                  <option key={c} value={c}>{standardLabel(c)}</option>
-                ))}
-              </select>
-            </label>
-            <label className="tp-field">
-              <span>Section</span>
-              <input
-                value={newSection}
-                onChange={(e) => setNewSection(e.target.value.toUpperCase())}
-                maxLength={10}
-                required
-              />
-            </label>
-          </div>
-          {message && <p className="tp-ok" role="status">{message}</p>}
-          {error && <p className="tp-error" role="alert">{error}</p>}
-          <button type="submit" className="tp-btn tp-btn-primary tp-btn-full" disabled={addClass.isPending}>
-            {addClass.isPending ? 'Adding...' : `Add ${standardLabel(newClass)} ${newSection.trim().toUpperCase()}`}
-          </button>
-        </form>
-      )}
-      {!showAdd && error && <p className="tp-error" role="alert">{error}</p>}
 
       {isLoading ? (
         <div className="tp-tiles" role="status" aria-label="Loading classes">
@@ -487,6 +400,7 @@ function ClassesView() {
             {classes.map((c) => {
               const n = c.student_count || 0;
               const photos = c.photo_count || 0;
+              const notSent = c.not_sent_count || 0;
               return (
                 <div key={c.id} className="tp-tile-wrap">
                   <button
@@ -496,37 +410,30 @@ function ClassesView() {
                   >
                     <b>{c.label}</b>
                     <small>{n === 1 ? '1 student' : `${n} students`}</small>
+                    {n > 0 && photos < n && (
+                      <span className="tp-tag tp-tag-todo">
+                        {n - photos === 1 ? '1 photo to take' : `${n - photos} photos to take`}
+                      </span>
+                    )}
                     {n > 0 && (
-                      <span className={photos === n ? 'tp-tag tp-tag-done' : 'tp-tag tp-tag-todo'}>
-                        {photos === n ? 'All photos in' : n - photos === 1 ? '1 photo to take' : `${n - photos} photos to take`}
+                      <span className={notSent ? 'tp-tag tp-tag-wait' : 'tp-tag tp-tag-sent'}>
+                        {notSent ? `${notSent} not sent` : 'All sent'}
                       </span>
                     )}
                     {scope.allAccess && !scope.schoolId && <small>{c.branch_name || c.school_name}</small>}
                   </button>
-                  {editing && (
-                    <button
-                      type="button"
-                      className="tp-tile-remove"
-                      disabled={n > 0 || removeClass.isPending}
-                      title={n > 0 ? 'Move or remove its students first' : `Remove class ${c.label}`}
-                      onClick={() => removeClass.mutate(c.id)}
-                    >
-                      {n > 0 ? 'Has students' : 'Remove'}
-                    </button>
-                  )}
                 </div>
               );
             })}
           </div>
-          <button type="button" className="tp-link-btn" onClick={() => setEditing((v) => !v)}>
-            {editing ? 'Done editing classes' : 'Edit classes'}
-          </button>
+          <p className="tp-hint">Need another class or division? Call the ID office and we will add it.</p>
         </>
       ) : (
         <div className="tp-empty">
           <b>No classes yet</b>
           <p>
-            Tap "+ Add class" to make sections like 1A and 1B. You can also open a standard straight away:
+            The ID office adds your school's classes and divisions (1A, 1B and so on). Until then you can open a
+            standard straight away:
           </p>
           <div className="tp-std-grid">
             {STANDARDS.map((s) => (
@@ -545,14 +452,17 @@ function ClassesView() {
 /* Students                                                            */
 /* ------------------------------------------------------------------ */
 
-function useStudentPages(cls: string, sec: string, q = '') {
+type IdFilter = 'all' | 'not_sent' | 'sent';
+
+function useStudentPages(cls: string, sec: string, q = '', idCard: IdFilter = 'all') {
   const scope = useScope();
   return useInfiniteQuery({
-    queryKey: ['teacher-students', q, cls, sec, scope.schoolId, scope.branchId],
+    queryKey: ['teacher-students', q, cls, sec, scope.schoolId, scope.branchId, idCard],
     initialPageParam: '',
     queryFn: ({ pageParam }) => {
       if (pageParam) return api<Page<TeacherStudent>>(pageParam);
-      const p = new URLSearchParams();
+      // Always sent: the live Worker gives lists with id_card to Django, which adds the Sent marker.
+      const p = new URLSearchParams({ id_card: idCard });
       if (q.trim()) p.set('search', q.trim());
       if (cls && cls !== 'All') p.set('class', cls);
       if (sec.trim()) p.set('section', sec.trim().toUpperCase());
@@ -642,7 +552,8 @@ function StudentRows({
         {list.map((s) => {
           const missing = missingForIdCard(s);
           return (
-            <button type="button" className="tp-student" key={s.id} onClick={() => onOpen(s)}>
+            <button type="button" className={`tp-student tp-marked ${markLineClass(s.id_card_status)}`} key={s.id} onClick={() => onOpen(s)}>
+              <IdCardMark status={s.id_card_status} />
               <StudentPhoto url={s.photo_url} name={s.name} size={44} />
               <span className="tp-student-body">
                 <b>{s.name}</b>
@@ -690,11 +601,29 @@ function useRosterParams() {
   return { cls, sec, choose };
 }
 
+function IdFilterChips({ value, onChange }: { value: IdFilter; onChange: (v: IdFilter) => void }) {
+  const options: Array<[IdFilter, string]> = [
+    ['all', 'Everyone'],
+    ['not_sent', 'Not sent'],
+    ['sent', 'Sent'],
+  ];
+  return (
+    <div className="tp-sections tp-sections-sm" role="group" aria-label="ID card sent or not">
+      {options.map(([v, label]) => (
+        <button key={v} type="button" aria-pressed={value === v} onClick={() => onChange(v)}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function StudentsView() {
   const navigate = useNavigate();
   const { cls, sec, choose } = useRosterParams();
   const [q, setQ] = useState('');
-  const pages = useStudentPages(cls, sec, q);
+  const [idFilter, setIdFilter] = useState<IdFilter>('all');
+  const pages = useStudentPages(cls, sec, q, idFilter);
   const loaded = pages.data?.pages.flatMap((p) => p.results) || [];
   const total = pages.data?.pages[0]?.count ?? loaded.length;
   const complete = loaded.filter((s) => missingForIdCard(s).length === 0).length;
@@ -712,6 +641,7 @@ function StudentsView() {
         }
       />
       <ClassChips cls={cls} sec={sec} onChoose={choose} />
+      <IdFilterChips value={idFilter} onChange={setIdFilter} />
       <SearchBox value={q} onChange={setQ} placeholder="Search name or GR number" />
       {loaded.length > 0 && (
         <p className="tp-progress">
@@ -722,7 +652,13 @@ function StudentsView() {
       <StudentRows
         pages={pages}
         onOpen={(s) => navigate(`/teacher/student/${s.id}?${rosterQuery(cls, sec)}`)}
-        emptyText='Tap "+ Add student" to fill the first ID card form for this class.'
+        emptyText={
+          idFilter === 'not_sent'
+            ? 'Every ID card here has been sent.'
+            : idFilter === 'sent'
+              ? 'No ID cards sent from here yet.'
+              : 'Tap "+ Add student" to fill the first ID card form for this class.'
+        }
       />
     </>
   );
@@ -761,6 +697,19 @@ function StudentFormPage() {
     setConfirmRemove(false);
     setRemoveError('');
   }, [id]);
+
+  const sendOne = useMutation({
+    mutationFn: () => idCardRequests.send([student!.id], ''),
+    onSuccess: (req) => {
+      queryClient.invalidateQueries({ queryKey: ['teacher-student', student!.id] });
+      queryClient.invalidateQueries({ queryKey: ['teacher-students'] });
+      queryClient.invalidateQueries({ queryKey: ['teacher-classes'] });
+      queryClient.invalidateQueries({ queryKey: ['id-card-requests'] });
+      setNotice(`ID card sent to the ID office (${req.request_number}).`);
+      window.scrollTo(0, 0);
+    },
+    onError: (err: unknown) => setNotice(err instanceof ApiError ? err.message : 'Could not send. Check the internet and try again.'),
+  });
 
   const remove = useMutation({
     mutationFn: () => api(`/students/${student!.id}/`, { method: 'DELETE' }),
@@ -801,6 +750,17 @@ function StudentFormPage() {
 
       {notice && <p className="tp-ok" role="status">{notice}</p>}
 
+      {!isNew && (
+        <div className={`tp-card-state ${markLineClass(student!.id_card_status)}`}>
+          <IdCardMark status={student!.id_card_status} />
+          <span>
+            {student!.id_card_status === 'SENT'
+              ? `ID card sent to the ID office${student!.id_card_sent_at ? ` on ${shortDate(student!.id_card_sent_at)}` : ''}. Changing the details below means it has to be sent again.`
+              : 'ID card not sent yet. Fill the form, then send it.'}
+          </span>
+        </div>
+      )}
+
       {!isNew && <TeacherIdCardPreview student={student!} />}
 
       <StudentForm
@@ -838,9 +798,11 @@ function StudentFormPage() {
               Next student: {nextStudent.name}
             </Link>
           )}
-          <Link className="tp-btn" to={`/teacher/order/${student!.id}`}>
-            Order ID card or uniform
-          </Link>
+          {student!.id_card_status !== 'SENT' && (
+            <button type="button" className="tp-btn" disabled={sendOne.isPending} onClick={() => sendOne.mutate()}>
+              {sendOne.isPending ? 'Sending...' : 'Send this ID card now'}
+            </button>
+          )}
           <Link
             className="tp-btn"
             onClick={() => setNotice('')}
@@ -878,157 +840,188 @@ function StudentFormPage() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Ordering                                                            */
+/* Sending ID cards to the ID office                                   */
 /* ------------------------------------------------------------------ */
 
-function OrderPickerView() {
-  const navigate = useNavigate();
+function SendView() {
+  const queryClient = useQueryClient();
+  const scope = useScope();
   const { cls, sec, choose } = useRosterParams();
   const [q, setQ] = useState('');
-  const pages = useStudentPages(cls, sec, q);
+  const [picked, setPicked] = useState<Map<string, TeacherStudent>>(new Map());
+  const [note, setNote] = useState('');
+  const [sent, setSent] = useState<{ id: string; number: string; count: number } | null>(null);
+  const [error, setError] = useState('');
+  const pages = useStudentPages(cls, sec, q, 'not_sent');
+  const shown = pages.data?.pages.flatMap((p) => p.results) || [];
+  const total = pages.data?.pages[0]?.count ?? shown.length;
+  const needsSchool = scope.allAccess && !scope.schoolId;
+  const allShownPicked = shown.length > 0 && shown.every((s) => picked.has(s.id));
+
+  const toggle = (s: TeacherStudent) => {
+    setSent(null);
+    setPicked((prev) => {
+      const next = new Map(prev);
+      if (next.has(s.id)) next.delete(s.id);
+      else next.set(s.id, s);
+      return next;
+    });
+  };
+  const pickAllShown = () => {
+    setSent(null);
+    setPicked((prev) => {
+      const next = new Map(prev);
+      if (allShownPicked) shown.forEach((s) => next.delete(s.id));
+      else shown.forEach((s) => next.set(s.id, s));
+      return next;
+    });
+  };
+
+  const send = useMutation({
+    mutationFn: () => idCardRequests.send([...picked.keys()], note.trim()),
+    onSuccess: (req) => {
+      setError('');
+      setSent({ id: req.id, number: req.request_number, count: req.student_count });
+      setPicked(new Map());
+      setNote('');
+      queryClient.invalidateQueries({ queryKey: ['teacher-students'] });
+      queryClient.invalidateQueries({ queryKey: ['teacher-student'] });
+      queryClient.invalidateQueries({ queryKey: ['teacher-classes'] });
+      queryClient.invalidateQueries({ queryKey: ['id-card-requests'] });
+      window.scrollTo(0, 0);
+    },
+    onError: (err: unknown) => {
+      setError(err instanceof ApiError ? err.message : 'Could not send. Check the internet and try again.');
+      queryClient.invalidateQueries({ queryKey: ['teacher-students'] });
+    },
+  });
+
+  const missingCount = [...picked.values()].filter((s) => missingForIdCard(s).length > 0).length;
+
   return (
     <>
       <ScopePicker />
-      <PageHead eyebrow="ORDER" title="Who is the order for?" />
-      <p className="tp-progress">Pick a student to order their ID card, uniform, shoes or stationery.</p>
-      <ClassChips cls={cls} sec={sec} onChoose={choose} />
-      <SearchBox value={q} onChange={setQ} placeholder="Search name or GR number" />
-      <StudentRows
-        pages={pages}
-        showMissing={false}
-        onOpen={(s) => navigate(`/teacher/order/${s.id}`)}
-        emptyText="Add students on the Students tab first."
-      />
-    </>
-  );
-}
+      <PageHead eyebrow="SEND ID CARDS" title="Send to the ID office" />
 
-function TeacherOrder() {
-  const { id } = useParams<{ id: string }>();
-  const queryClient = useQueryClient();
-  const [activeCategory, setActiveCategory] = useState<CategoryTab>('ID Cards');
-  const [cartItems, setCartItems] = useState<CartItem[]>([]);
-  const [placed, setPlaced] = useState(false);
-
-  const { data: student, isLoading, isError } = useQuery({
-    queryKey: ['teacher-student', id],
-    queryFn: () => api<TeacherStudent & { city_name?: string | null }>(`/students/${id}/`),
-    enabled: Boolean(id),
-  });
-
-  if (isError) {
-    return (
-      <div className="tp-empty">
-        <b>This student could not be opened</b>
-        <p>They may have been removed, or belong to another school.</p>
-        <Link className="tp-btn tp-btn-sm" to="/teacher/orders">Choose another student</Link>
-      </div>
-    );
-  }
-  if (isLoading || !student) {
-    return (
-      <div className="tp-skeleton-list" role="status" aria-label="Loading student">
-        <Skeleton height="80px" />
-        <Skeleton height="44px" />
-        <Skeleton height="200px" />
-      </div>
-    );
-  }
-
-  const classLabel = `${standardLabel(student.grade_name || student.class_name)} ${student.section || ''}`.trim();
-  const studentProfile = {
-    id: student.id,
-    school_id: student.school,
-    school_name: student.school_name,
-    city_id: student.city || undefined,
-    city_name: student.city_name || undefined,
-    grade_id: student.grade || undefined,
-    grade_name: student.grade_name || student.class_name,
-    gender: student.gender,
-    photo_url: student.photo_url,
-    photo_consent_at: student.photo_consent_at,
-    prefill: {
-      student_name: student.name,
-      student_class: classLabel.slice(0, 20),
-      blood_group: student.blood_group || '',
-      emergency_phone: student.roster_phone || '',
-    },
-  };
-
-  const handleAddItem = (item: {
-    product: Product;
-    variantId: string;
-    customisationData: Record<string, any>;
-    measurement?: Fit;
-  }) => {
-    setPlaced(false);
-    setCartItems((prev) => [
-      ...prev,
-      {
-        id: crypto.randomUUID(),
-        product: item.product,
-        variantId: item.variantId,
-        variantSize: item.product.variants.find((v) => v.id === item.variantId)?.size,
-        quantity: 1,
-        customisationData: item.customisationData,
-        measurement: item.measurement,
-      },
-    ]);
-  };
-
-  return (
-    <>
-      <Link to={`/teacher/student/${student.id}`} className="tp-back">
-        <ArrowLeft width={18} height={18} /> Back to {student.name}'s form
-      </Link>
-
-      <section className="tp-order-who">
-        <StudentPhoto url={student.photo_url} name={student.name} size={52} />
-        <div>
-          <span className="eyebrow">ORDERING FOR</span>
-          <b>{student.name}</b>
-          <small>
-            GR {student.gr_number || '-'} · {classLabel} · {student.gender?.toUpperCase() === 'FEMALE' ? 'Girl' : 'Boy'}
-          </small>
-          {missingForIdCard(student).length > 0 && (
-            <Link to={`/teacher/student/${student.id}`} className="tp-tag tp-tag-todo">
-              Form missing: {missingForIdCard(student).join(', ')}
-            </Link>
-          )}
+      {sent && (
+        <div className="tp-ok tp-sent-box" role="status">
+          <b>
+            {cardCount(sent.count)} sent ({sent.number}).
+          </b>
+          <span>Those students now show Sent. You can follow the request on the History tab.</span>
+          <Link className="tp-btn tp-btn-sm" to={`/teacher/request/${sent.id}`}>See the request</Link>
         </div>
-      </section>
+      )}
 
-      {placed && <p className="tp-ok" role="status">Order placed. You can see it on the History tab.</p>}
+      {needsSchool ? (
+        <div className="tp-empty">
+          <b>Choose a school first</b>
+          <p>Each request is for one school. Pick it at the top.</p>
+        </div>
+      ) : (
+        <>
+          <p className="tp-progress">
+            Tick the students whose ID cards should be made, then send. There is nothing to pay here: the ID office
+            will contact the school.
+          </p>
+          <ClassChips cls={cls} sec={sec} onChoose={choose} />
+          <SearchBox value={q} onChange={setQ} placeholder="Search name or GR number" />
 
-      <div className="tp-sections" role="group" aria-label="What to order">
-        {CATEGORIES.map((cat) => (
-          <button key={cat} type="button" aria-pressed={activeCategory === cat} onClick={() => setActiveCategory(cat)}>
-            {cat}
-          </button>
-        ))}
-      </div>
+          {pages.isLoading ? (
+            <div className="tp-skeleton-list" role="status" aria-label="Loading students">
+              {[0, 1, 2, 3].map((i) => (
+                <Skeleton key={i} height="64px" />
+              ))}
+            </div>
+          ) : pages.isError ? (
+            <div className="tp-empty">
+              <b>Could not load students</b>
+              <p>Check the internet, then try again.</p>
+              <button type="button" className="tp-btn tp-btn-sm" onClick={() => pages.refetch()}>Try again</button>
+            </div>
+          ) : shown.length === 0 ? (
+            <div className="tp-empty">
+              <b>Nothing left to send here</b>
+              <p>Every student in this list already shows Sent. New students and changed cards appear here.</p>
+            </div>
+          ) : (
+            <>
+              <div className="tp-pick-head">
+                <span>
+                  {countLabel(total, 'card')} not sent{cls !== 'All' ? ` in ${standardLabel(cls)}${sec ? ` ${sec}` : ''}` : ''}
+                </span>
+                <button type="button" className="tp-link-btn" onClick={pickAllShown}>
+                  {allShownPicked ? 'Untick these' : `Tick all ${shown.length}`}
+                </button>
+              </div>
+              <div className="tp-list">
+                {shown.map((s) => {
+                  const on = picked.has(s.id);
+                  const missing = missingForIdCard(s);
+                  return (
+                    <label key={s.id} className={`tp-student tp-pick tp-marked tp-line-wait${on ? ' is-on' : ''}`}>
+                      <input type="checkbox" checked={on} onChange={() => toggle(s)} />
+                      <span className="tp-check" aria-hidden="true">{on && <Check width={16} height={16} />}</span>
+                      <StudentPhoto url={s.photo_url} name={s.name} size={40} />
+                      <span className="tp-student-body">
+                        <b>{s.name}</b>
+                        <small>
+                          GR {s.gr_number || '-'} · {standardLabel(s.grade_name || s.class_name)} {s.section}
+                        </small>
+                        {missing.length > 0 && <span className="tp-tag tp-tag-todo">Missing: {missing.join(', ')}</span>}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+              {pages.hasNextPage && (
+                <button
+                  type="button"
+                  className="tp-btn tp-btn-full tp-more"
+                  disabled={pages.isFetchingNextPage}
+                  onClick={() => pages.fetchNextPage()}
+                >
+                  {pages.isFetchingNextPage ? 'Loading...' : 'Show more students'}
+                </button>
+              )}
+            </>
+          )}
 
-      <SelectionFlow
-        key={`${student.id}-${activeCategory}`}
-        category={activeCategory}
-        studentProfile={studentProfile}
-        autoSelectStudentProfile={true}
-        cartItemCount={cartItems.length}
-        onClearCart={() => setCartItems([])}
-        onOrder={handleAddItem}
-        onNavigateCategory={(cat) => setActiveCategory(cat as CategoryTab)}
-      />
+          {picked.size > 0 && (
+            <section className="tp-form tp-send-form">
+              <label className="tp-field">
+                <span>Note for the ID office (optional)</span>
+                <textarea
+                  rows={2}
+                  maxLength={1000}
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder="For example: needed before 15 January"
+                />
+              </label>
+              {missingCount > 0 && (
+                <p className="tp-progress io-warn">
+                  {missingCount === 1 ? '1 ticked student has' : `${missingCount} ticked students have`} details missing.
+                  You can still send, but those cards may come out incomplete.
+                </p>
+              )}
+            </section>
+          )}
+          {error && <p className="tp-error" role="alert">{error}</p>}
 
-      <Cart
-        items={cartItems}
-        studentId={student.id}
-        onClear={() => setCartItems([])}
-        onRemoveItem={(itemId) => setCartItems((prev) => prev.filter((it) => it.id !== itemId))}
-        onSuccess={() => {
-          setPlaced(true);
-          queryClient.invalidateQueries({ queryKey: ['teacher-orders'] });
-        }}
-      />
+          <div className="tp-send-bar">
+            <span>{picked.size === 0 ? 'No students ticked' : `${countLabel(picked.size, 'student')} ticked`}</span>
+            <button
+              type="button"
+              className="tp-btn tp-btn-primary"
+              disabled={picked.size === 0 || send.isPending}
+              onClick={() => send.mutate()}
+            >
+              {send.isPending ? 'Sending...' : picked.size ? `Send ${cardCount(picked.size)}` : 'Send'}
+            </button>
+          </div>
+        </>
+      )}
     </>
   );
 }
@@ -1036,6 +1029,87 @@ function TeacherOrder() {
 /* ------------------------------------------------------------------ */
 /* History                                                             */
 /* ------------------------------------------------------------------ */
+
+function HistoryView() {
+  const scope = useScope();
+  const navigate = useNavigate();
+  const [showShop, setShowShop] = useState(false);
+  const requests = useInfiniteQuery({
+    queryKey: ['id-card-requests', 'teacher', scope.schoolId, scope.branchId],
+    initialPageParam: '',
+    queryFn: ({ pageParam }) => {
+      if (pageParam) return idCardRequests.page(pageParam);
+      const p: Record<string, string> = {};
+      if (scope.schoolId) p.school = scope.schoolId;
+      if (scope.branchId) p.branch = scope.branchId;
+      return idCardRequests.list(p);
+    },
+    getNextPageParam: (last) => nextPath(last.next),
+  });
+  const list = requests.data?.pages.flatMap((p) => p.results) || [];
+
+  return (
+    <>
+      <ScopePicker />
+      <PageHead eyebrow="HISTORY" title="ID card requests" />
+      {requests.isLoading ? (
+        <div className="tp-skeleton-list" role="status" aria-label="Loading requests">
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} height="76px" />
+          ))}
+        </div>
+      ) : requests.isError ? (
+        <div className="tp-empty">
+          <b>Could not load requests</b>
+          <p>Check the internet, then try again.</p>
+          <button type="button" className="tp-btn tp-btn-sm" onClick={() => requests.refetch()}>Try again</button>
+        </div>
+      ) : list.length === 0 ? (
+        <div className="tp-empty">
+          <b>No requests sent yet</b>
+          <p>When you send ID cards to the ID office, each request appears here with its progress.</p>
+          <Link className="tp-btn tp-btn-sm" to="/teacher/orders">Send ID cards</Link>
+        </div>
+      ) : (
+        <>
+          <div className="tp-list">
+            {list.map((r) => (
+              <RequestRow key={r.id} req={r} showSchool={scope.allAccess && !scope.schoolId} onOpen={() => navigate(`/teacher/request/${r.id}`)} />
+            ))}
+          </div>
+          {requests.hasNextPage && (
+            <button
+              type="button"
+              className="tp-btn tp-btn-full tp-more"
+              disabled={requests.isFetchingNextPage}
+              onClick={() => requests.fetchNextPage()}
+            >
+              {requests.isFetchingNextPage ? 'Loading...' : 'Show older requests'}
+            </button>
+          )}
+        </>
+      )}
+
+      <button type="button" className="tp-link-btn tp-shop-toggle" onClick={() => setShowShop((v) => !v)}>
+        {showShop ? 'Hide earlier shop orders' : 'Show earlier shop orders'}
+      </button>
+      {showShop && <ShopOrders />}
+    </>
+  );
+}
+
+function RequestPage() {
+  const { id } = useParams<{ id: string }>();
+  return (
+    <>
+      <Link to="/teacher/history" className="tp-back">
+        <ArrowLeft width={18} height={18} /> Back to history
+      </Link>
+      <PageHead eyebrow="ID CARD REQUEST" title="What was sent" />
+      {id && <IdCardRequestView id={id} />}
+    </>
+  );
+}
 
 const ORDER_STATUS: Record<string, string> = {
   PLACED: 'Placed',
@@ -1059,7 +1133,8 @@ const PAYMENT_STATUS: Record<string, string> = {
   REFUNDED: 'Refunded',
 };
 
-function OrderHistoryView() {
+/** Orders placed through the shop before ID cards moved to requests. */
+function ShopOrders() {
   const scope = useScope();
   const orders = useInfiniteQuery({
     queryKey: ['teacher-orders', scope.schoolId, scope.branchId],
@@ -1075,67 +1150,61 @@ function OrderHistoryView() {
   });
   const list = orders.data?.pages.flatMap((p) => p.results) || [];
 
+  if (orders.isLoading) {
+    return (
+      <div className="tp-skeleton-list" role="status" aria-label="Loading orders">
+        {[0, 1].map((i) => (
+          <Skeleton key={i} height="76px" />
+        ))}
+      </div>
+    );
+  }
+  if (orders.isError) {
+    return (
+      <div className="tp-empty">
+        <b>Could not load orders</b>
+        <button type="button" className="tp-btn tp-btn-sm" onClick={() => orders.refetch()}>Try again</button>
+      </div>
+    );
+  }
+  if (list.length === 0) return <p className="tp-progress">No shop orders.</p>;
   return (
     <>
-      <ScopePicker />
-      <PageHead eyebrow="HISTORY" title="Orders" />
-      {orders.isLoading ? (
-        <div className="tp-skeleton-list" role="status" aria-label="Loading orders">
-          {[0, 1, 2].map((i) => (
-            <Skeleton key={i} height="76px" />
-          ))}
-        </div>
-      ) : orders.isError ? (
-        <div className="tp-empty">
-          <b>Could not load orders</b>
-          <p>Check the internet, then try again.</p>
-          <button type="button" className="tp-btn tp-btn-sm" onClick={() => orders.refetch()}>Try again</button>
-        </div>
-      ) : list.length === 0 ? (
-        <div className="tp-empty">
-          <b>No orders yet</b>
-          <p>Orders you place for students appear here.</p>
-          <Link className="tp-btn tp-btn-sm" to="/teacher/orders">Place an order</Link>
-        </div>
-      ) : (
-        <>
-          <div className="tp-list">
-            {list.map((o) => {
-              const status = ORDER_STATUS[o.status] || o.status;
-              const paid = PAYMENT_STATUS[o.payment_status] || o.payment_status;
-              const done = o.status === 'DELIVERED';
-              const stopped = ['CANCELLED', 'RETURNED', 'REFUNDED'].includes(o.status);
-              return (
-                <Link
-                  key={o.id}
-                  to={o.student ? `/teacher/student/${o.student}` : '/teacher/history'}
-                  className="tp-student tp-order-row"
-                >
-                  <span className="tp-student-body">
-                    <b>{o.student_name || 'Student'}</b>
-                    <small>
-                      {o.order_number} · {new Date(o.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
-                    </small>
-                    <span className={done ? 'tp-tag tp-tag-done' : stopped ? 'tp-tag tp-tag-stop' : 'tp-tag tp-tag-todo'}>
-                      {status} · {paid}
-                    </span>
-                  </span>
-                  <strong className="tp-amount">{money(o.total)}</strong>
-                </Link>
-              );
-            })}
-          </div>
-          {orders.hasNextPage && (
-            <button
-              type="button"
-              className="tp-btn tp-btn-full tp-more"
-              disabled={orders.isFetchingNextPage}
-              onClick={() => orders.fetchNextPage()}
+      <div className="tp-list">
+        {list.map((o) => {
+          const status = ORDER_STATUS[o.status] || o.status;
+          const paid = PAYMENT_STATUS[o.payment_status] || o.payment_status;
+          const done = o.status === 'DELIVERED';
+          const stopped = ['CANCELLED', 'RETURNED', 'REFUNDED'].includes(o.status);
+          return (
+            <Link
+              key={o.id}
+              to={o.student ? `/teacher/student/${o.student}` : '/teacher/history'}
+              className="tp-student tp-order-row"
             >
-              {orders.isFetchingNextPage ? 'Loading...' : 'Show older orders'}
-            </button>
-          )}
-        </>
+              <span className="tp-student-body">
+                <b>{o.student_name || 'Student'}</b>
+                <small>
+                  {o.order_number} · {new Date(o.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
+                </small>
+                <span className={done ? 'tp-tag tp-tag-done' : stopped ? 'tp-tag tp-tag-stop' : 'tp-tag tp-tag-todo'}>
+                  {status} · {paid}
+                </span>
+              </span>
+              <strong className="tp-amount">{money(o.total)}</strong>
+            </Link>
+          );
+        })}
+      </div>
+      {orders.hasNextPage && (
+        <button
+          type="button"
+          className="tp-btn tp-btn-full tp-more"
+          disabled={orders.isFetchingNextPage}
+          onClick={() => orders.fetchNextPage()}
+        >
+          {orders.isFetchingNextPage ? 'Loading...' : 'Show older orders'}
+        </button>
       )}
     </>
   );

@@ -54,7 +54,9 @@ def _clear_student_photo(student) -> None:
     student.photo = ""
     student.photo_consent_by = None
     student.photo_consent_at = None
-    student.save(update_fields=["photo", "photo_consent_by", "photo_consent_at", "updated_at"])
+    # The photo is printed on the card, so a sent card has to be sent again.
+    student.id_card_sent_at = None
+    student.save(update_fields=["photo", "photo_consent_by", "photo_consent_at", "id_card_sent_at", "updated_at"])
 
 
 class StudentPagination(BoundedPageNumberPagination):
@@ -240,6 +242,13 @@ class StudentViewSet(ScopedQuerysetMixin, viewsets.ModelViewSet):
         approval_status = params.get("approval_status")
         pending = params.get("pending")
         active = params.get("active")
+        # The teacher portal always passes id_card (all / sent / not_sent). The live Worker
+        # sends student lists with unknown parameters to Django, so the Sent marker is present.
+        id_card = (params.get("id_card") or "").strip().lower()
+        if id_card == "sent":
+            qs = qs.filter(id_card_sent_at__isnull=False)
+        elif id_card == "not_sent":
+            qs = qs.filter(id_card_sent_at__isnull=True)
 
         # Teachers work from the class list: a student they removed stays out of it.
         if active is not None:
@@ -394,7 +403,8 @@ class StudentViewSet(ScopedQuerysetMixin, viewsets.ModelViewSet):
         student.photo.save(upload.name or "photo.jpg", upload, save=False)
         student.photo_consent_by_id = request.user.id
         student.photo_consent_at = timezone.now()
-        student.save(update_fields=["photo", "photo_consent_by", "photo_consent_at", "updated_at"])
+        student.id_card_sent_at = None
+        student.save(update_fields=["photo", "photo_consent_by", "photo_consent_at", "id_card_sent_at", "updated_at"])
         if old_name and old_name != student.photo.name:
             student.photo.storage.delete(old_name)
         return Response(StudentSerializer(student, context={"request": request}).data)
@@ -593,13 +603,15 @@ class StudentViewSet(ScopedQuerysetMixin, viewsets.ModelViewSet):
 
 
 class SchoolClassViewSet(ScopedQuerysetMixin, viewsets.ModelViewSet):
-    """Class + section management (e.g. 1A, 1B) scoped to the teacher's school/branch."""
+    """Class + section list (e.g. 1A, 1B) scoped to the teacher's school/branch.
+
+    Teachers only read it: the ID office adds classes (schools/id_office.py)."""
 
     queryset = SchoolClass.objects.select_related("school", "branch").filter(active=True).order_by("class_name", "section")
     serializer_class = SchoolClassSerializer
     permission_classes = [RoleScopedPermission]
     read_roles = ("BOSS", "ADMIN", "SCHOOL_ADMIN", "TEACHER")
-    write_roles = ("BOSS", "ADMIN", "SCHOOL_ADMIN", "TEACHER")
+    write_roles = ("BOSS", "ADMIN", "SCHOOL_ADMIN")
 
     scope_city_field = None
     scope_school_field = "school_id"
@@ -656,33 +668,37 @@ def _students_in_class(school_class, user):
     ).filter(Q(class_name__iexact=bare) | Q(class_name__iexact=f"Class {bare}"))
     if school_class.branch_id:
         qs = qs.filter(branch_id=school_class.branch_id)
+    if user is None:  # ID office: every student of the school
+        return qs
     return apply_user_scope(qs, user, branch_field="branch_id")
 
 
-def _add_class_counts(rows, user):
-    """Students and photos per class tile, in one grouped query for the whole page."""
+def _add_class_counts(rows, user=None):
+    """Students, photos and cards not yet sent per class tile, in one grouped query.
+
+    `user` limits the count to that user's scope; None counts every student (ID office)."""
     from django.db.models import Count
     from common.scoping import apply_user_scope
 
     school_ids = {str(r["school"]) for r in rows if r.get("school")}
-    qs = apply_user_scope(
-        Student.objects.filter(school_id__in=school_ids, active=True),
-        user,
-        branch_field="branch_id",
-    )
+    qs = Student.objects.filter(school_id__in=school_ids, active=True)
+    if user is not None:
+        qs = apply_user_scope(qs, user, branch_field="branch_id")
     grouped = qs.values("school_id", "branch_id", "class_name", "section").annotate(
-        n=Count("id"), photos=Count("id", filter=~Q(photo=""))
+        n=Count("id"),
+        photos=Count("id", filter=~Q(photo="")),
+        not_sent=Count("id", filter=Q(id_card_sent_at__isnull=True)),
     )
     totals = {}
     for g in grouped:
         for branch in (str(g["branch_id"]) if g["branch_id"] else None, "*"):
             key = (str(g["school_id"]), branch, _class_key(g["class_name"]), (g["section"] or "").upper())
-            n, p = totals.get(key, (0, 0))
-            totals[key] = (n + g["n"], p + g["photos"])
+            n, p, ns = totals.get(key, (0, 0, 0))
+            totals[key] = (n + g["n"], p + g["photos"], ns + g["not_sent"])
     for r in rows:
         branch = str(r["branch"]) if r.get("branch") else "*"
         key = (str(r["school"]), branch, _class_key(r["class_name"]), (r["section"] or "").upper())
-        r["student_count"], r["photo_count"] = totals.get(key, (0, 0))
+        r["student_count"], r["photo_count"], r["not_sent_count"] = totals.get(key, (0, 0, 0))
 
 
 class StudentImportViewSet(ScopedQuerysetMixin, viewsets.ReadOnlyModelViewSet):

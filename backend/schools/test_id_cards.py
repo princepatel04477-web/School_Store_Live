@@ -1,0 +1,253 @@
+"""ID card requests from teachers, the Sent / Not sent marker and the ID office panel."""
+
+import shutil
+import tempfile
+from pathlib import Path
+
+from django.core.management import call_command
+from django.test import TestCase, override_settings
+from rest_framework.test import APIClient
+
+from accounts.models import User
+
+from .models import City, IdCardRequest, School, SchoolBranch, SchoolClass, Student
+from .test_teacher_portal import jpeg, login
+
+MEDIA = Path(tempfile.mkdtemp(prefix="id-cards-media-"))
+
+
+@override_settings(MEDIA_ROOT=MEDIA)
+class IdCardRequestTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.city = City.objects.create(name="Surat", code="SUR")
+        cls.school = School.objects.create(city=cls.city, name="Alpha School", code="ALPHA")
+        cls.other_school = School.objects.create(city=cls.city, name="Beta School", code="BETA")
+        cls.branch = SchoolBranch.objects.create(school=cls.school, city=cls.city, name="North")
+
+        def user(username, role, **extra):
+            return User.objects.create_user(username=f"id_{username}", password="x", role=role, **extra)
+
+        cls.office = user("office", User.Role.ID_OFFICE)
+        cls.boss = user("boss", User.Role.BOSS)
+        cls.teacher = user("teacher", User.Role.TEACHER, school=cls.school, city=cls.city, first_name="Ritu")
+        cls.other_teacher = user("other", User.Role.TEACHER, school=cls.other_school, city=cls.city)
+        cls.parent = user("parent", User.Role.PARENT)
+
+        def kid(name, gr, school=None, section="A"):
+            return Student.objects.create(
+                name=name, gr_number=gr, class_name="1", section=section,
+                school=school or cls.school, city=cls.city,
+            )
+
+        cls.a = kid("Aarav", "GR1")
+        cls.b = kid("Bina", "GR2")
+        cls.c = kid("Chirag", "GR3", section="B")
+        cls.outsider = kid("Dev", "GR4", school=cls.other_school)
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        shutil.rmtree(MEDIA, ignore_errors=True)
+
+    def send(self, client, *students, note=""):
+        return client.post(
+            "/api/id-card-requests/",
+            {"student_ids": [str(s.id) for s in students], "note": note},
+            format="json",
+        )
+
+    def status_of(self, client, student):
+        return client.get(f"/api/students/{student.id}/").data["id_card_status"]
+
+    # ---- teacher side ------------------------------------------------- #
+
+    def test_new_student_is_not_sent_and_sending_marks_sent(self):
+        teacher = login(self.teacher)
+        self.assertEqual(self.status_of(teacher, self.a), "NOT_SENT")
+        res = self.send(teacher, self.a, self.b, note="Urgent for annual day")
+        self.assertEqual(res.status_code, 201, res.data)
+        self.assertEqual(res.data["student_count"], 2)
+        self.assertEqual(res.data["status"], "NEW")
+        self.assertEqual(res.data["sent_by_name"], "Ritu")
+        self.assertTrue(res.data["request_number"].startswith("ID-"))
+        self.assertEqual(self.status_of(teacher, self.a), "SENT")
+        self.assertEqual(self.status_of(teacher, self.c), "NOT_SENT")
+
+    def test_roster_filter_lists_only_not_sent_students(self):
+        teacher = login(self.teacher)
+        self.send(teacher, self.a)
+        names = [s["name"] for s in teacher.get("/api/students/?id_card=not_sent").data["results"]]
+        self.assertEqual(names, ["Bina", "Chirag"])
+        sent = [s["name"] for s in teacher.get("/api/students/?id_card=sent").data["results"]]
+        self.assertEqual(sent, ["Aarav"])
+        everyone = teacher.get("/api/students/?id_card=all").data["results"]
+        self.assertEqual({s["name"]: s["id_card_status"] for s in everyone},
+                         {"Aarav": "SENT", "Bina": "NOT_SENT", "Chirag": "NOT_SENT"})
+
+    def test_sending_a_student_twice_is_refused(self):
+        teacher = login(self.teacher)
+        self.send(teacher, self.a)
+        again = self.send(teacher, self.a, self.b)
+        self.assertEqual(again.status_code, 400)
+        self.assertIn("Aarav", str(again.data))
+        self.assertEqual(IdCardRequest.objects.count(), 1)
+        self.assertEqual(self.status_of(teacher, self.b), "NOT_SENT")
+
+    def test_teacher_cannot_send_another_schools_student(self):
+        res = self.send(login(self.teacher), self.a, self.outsider)
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(IdCardRequest.objects.count(), 0)
+
+    def test_parent_cannot_send(self):
+        self.assertEqual(self.send(login(self.parent), self.a).status_code, 403)
+
+    def test_editing_card_details_after_sending_puts_it_back_to_not_sent(self):
+        teacher = login(self.teacher)
+        self.send(teacher, self.a, self.b)
+        # Saving the same class again ("1" is stored as it was) keeps it sent.
+        teacher.patch(f"/api/students/{self.a.id}/", {"class_name": "1", "section": "A"}, format="json")
+        self.assertEqual(self.status_of(teacher, self.a), "SENT")
+        teacher.patch(f"/api/students/{self.a.id}/", {"blood_group": "O+"}, format="json")
+        self.assertEqual(self.status_of(teacher, self.a), "NOT_SENT")
+        # A new photo is printed on the card too.
+        res = teacher.post(f"/api/students/{self.b.id}/photo/", {"photo": jpeg(), "consent": "1"}, format="multipart")
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(self.status_of(teacher, self.b), "NOT_SENT")
+        # The request still shows what was sent, and flags the change.
+        req = IdCardRequest.objects.get()
+        detail = teacher.get(f"/api/id-card-requests/{req.id}/").data
+        rows = {r["details"]["name"]: r for r in detail["students"]}
+        self.assertEqual(rows["Aarav"]["details"]["blood_group"], "")
+        self.assertTrue(rows["Aarav"]["changed_since"])
+        # And it can be sent again.
+        self.assertEqual(self.send(teacher, self.a).status_code, 201)
+
+    def test_teacher_sees_only_their_schools_requests(self):
+        self.send(login(self.teacher), self.a)
+        self.send(login(self.other_teacher), self.outsider)
+        mine = login(self.teacher).get("/api/id-card-requests/").data["results"]
+        self.assertEqual([r["school_name"] for r in mine], ["Alpha School"])
+        self.assertEqual(len(login(self.office).get("/api/id-card-requests/").data["results"]), 2)
+
+    def test_teacher_cannot_change_status(self):
+        req_id = self.send(login(self.teacher), self.a).data["id"]
+        res = login(self.teacher).post(f"/api/id-card-requests/{req_id}/status/", {"status": "DELIVERED"}, format="json")
+        self.assertEqual(res.status_code, 403)
+
+    # ---- ID office side ----------------------------------------------- #
+
+    def test_office_moves_request_through_and_cancel_resets_students(self):
+        teacher = login(self.teacher)
+        req_id = self.send(teacher, self.a, self.b).data["id"]
+        office = login(self.office)
+        res = office.post(f"/api/id-card-requests/{req_id}/status/", {"status": "PRINTING", "office_note": "Ready Friday"}, format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(res.data["status_label"], "Printing")
+        self.assertEqual(teacher.get(f"/api/id-card-requests/{req_id}/").data["office_note"], "Ready Friday")
+        office.post(f"/api/id-card-requests/{req_id}/status/", {"status": "CANCELLED"}, format="json")
+        self.assertEqual(self.status_of(teacher, self.a), "NOT_SENT")
+        self.assertEqual(self.status_of(teacher, self.b), "NOT_SENT")
+
+    def test_cancelling_an_old_request_keeps_a_newer_one_sent(self):
+        teacher = login(self.teacher)
+        old = self.send(teacher, self.a).data["id"]
+        teacher.patch(f"/api/students/{self.a.id}/", {"blood_group": "A+"}, format="json")
+        self.send(teacher, self.a)
+        login(self.office).post(f"/api/id-card-requests/{old}/status/", {"status": "CANCELLED"}, format="json")
+        self.assertEqual(self.status_of(teacher, self.a), "SENT")
+
+    def test_office_gets_csv_and_photo_of_requested_student(self):
+        teacher = login(self.teacher)
+        teacher.post(f"/api/students/{self.a.id}/photo/", {"photo": jpeg(), "consent": "1"}, format="multipart")
+        office = login(self.office)
+        # Not requested yet: the office cannot open the child's photo.
+        self.assertEqual(office.get(f"/api/id-office/students/{self.a.id}/photo/").status_code, 404)
+        req_id = self.send(teacher, self.a).data["id"]
+        detail = office.get(f"/api/id-card-requests/{req_id}/").data
+        self.assertTrue(detail["students"][0]["photo_url"].startswith(f"/api/id-office/students/{self.a.id}/photo/"))
+        photo = office.get(f"/api/id-office/students/{self.a.id}/photo/")
+        self.assertEqual(photo.status_code, 200)
+        self.assertEqual(photo["Cache-Control"], "private, no-store, max-age=0")
+        csv_text = office.get(f"/api/id-card-requests/{req_id}/csv/").content.decode("utf-8-sig")
+        self.assertIn("Aarav", csv_text)
+        self.assertIn("GR1", csv_text)
+
+    def test_office_cannot_reach_other_panels(self):
+        office = login(self.office)
+        self.assertIn(office.get("/api/students/").status_code, (200, 403))
+        if office.get("/api/students/").status_code == 200:
+            self.assertEqual(office.get("/api/students/").data["results"], [])
+        self.assertEqual(login(self.teacher).get("/api/id-office/schools/").status_code, 403)
+        self.assertEqual(login(self.parent).get("/api/id-office/classes/?school=x").status_code, 403)
+
+    def test_office_adds_divisions_and_teacher_sees_them(self):
+        office = login(self.office)
+        res = office.post(
+            "/api/id-office/classes/",
+            {"school": str(self.school.id), "class_name": "1", "sections": ["A", "b", "B"]},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 201, res.data)
+        self.assertEqual([c["label"] for c in res.data["added"]], ["1A", "1B"])
+        again = office.post(
+            "/api/id-office/classes/",
+            {"school": str(self.school.id), "class_name": "1", "sections": "A, C"},
+            format="json",
+        )
+        self.assertEqual(again.data["skipped"], ["1A"])
+        self.assertEqual([c["label"] for c in again.data["added"]], ["1C"])
+        rows = {r["label"]: r for r in office.get(f"/api/id-office/classes/?school={self.school.id}").data["results"]}
+        self.assertEqual(rows["1A"]["student_count"], 2)
+        self.assertEqual(rows["1B"]["not_sent_count"], 1)
+        teacher_labels = [r["label"] for r in login(self.teacher).get("/api/classes/").data["results"]]
+        self.assertEqual(teacher_labels, ["1A", "1B", "1C"])
+
+    def test_office_removes_only_empty_classes_and_can_add_it_back(self):
+        office = login(self.office)
+        full = SchoolClass.objects.create(school=self.school, class_name="1", section="A")
+        empty = SchoolClass.objects.create(school=self.school, class_name="3", section="C")
+        self.assertEqual(office.delete(f"/api/id-office/classes/{full.id}/").status_code, 400)
+        self.assertEqual(office.delete(f"/api/id-office/classes/{empty.id}/").status_code, 204)
+        back = office.post(
+            "/api/id-office/classes/",
+            {"school": str(self.school.id), "class_name": "3", "sections": ["C"]},
+            format="json",
+        )
+        self.assertEqual(back.status_code, 201, back.data)
+        self.assertEqual(back.data["added"][0]["id"], str(empty.id))
+
+    def test_office_makes_teacher_login_that_signs_in(self):
+        office = login(self.office)
+        res = office.post(
+            "/api/id-office/teachers/",
+            {"school": str(self.school.id), "branch": str(self.branch.id), "first_name": "Meena", "phone": "98765 43210"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 201, res.data)
+        self.assertEqual(len(res.data["username"]), 6)
+        self.assertEqual(res.data["phone"], "9876543210")
+        token = APIClient().post(
+            "/api/auth/token/",
+            {"username": res.data["username"], "password": res.data["issued_password"]},
+            format="json",
+        )
+        self.assertEqual(token.status_code, 200, token.data)
+        listed = office.get(f"/api/id-office/teachers/?school={self.school.id}").data["results"]
+        self.assertIn("Meena", [t["first_name"] for t in listed])
+        paused = office.patch(f"/api/id-office/teachers/{res.data['id']}/", {"is_active": False}, format="json")
+        self.assertFalse(paused.data["is_active"])
+        pin = office.post(f"/api/id-office/teachers/{res.data['id']}/password/").data["issued_password"]
+        self.assertEqual(len(pin), 6)
+
+    def test_office_school_list_counts_new_requests(self):
+        self.send(login(self.teacher), self.a)
+        rows = {r["name"]: r for r in login(self.office).get("/api/id-office/schools/").data["results"]}
+        self.assertEqual(rows["Alpha School"]["new_request_count"], 1)
+        self.assertEqual(rows["Beta School"]["new_request_count"], 0)
+
+    def test_create_id_office_login_command(self):
+        call_command("create_id_office_login", "desk1", "--name", "ID desk", stdout=open("nul" if Path("nul").exists() else "/dev/null", "w"))
+        user = User.objects.get(username="desk1")
+        self.assertEqual(user.role, User.Role.ID_OFFICE)
+        self.assertEqual(user.first_name, "ID desk")

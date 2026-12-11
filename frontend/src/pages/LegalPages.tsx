@@ -85,6 +85,9 @@ export function PrivacyPage() {
           teacher can take or upload the photo only after ticking that you agreed to it on the school's own form.
           We record which teacher ticked it and when. The photo is kept on your child's record and is never public:
           only you, staff of your child's school (or branch) and our own staff can open it, and only while signed in.
+          When the teacher sends the form to our ID card office for printing, we keep a copy of the details as they
+          were sent with that request, so the office prints what the school approved. The school can see its own
+          requests; nobody outside the school and our office can.
         </dd>
         <dt>Payments</dt>
         <dd>
