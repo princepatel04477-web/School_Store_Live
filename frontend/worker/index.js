@@ -708,7 +708,9 @@ function readsCall(url) {
   }
   if (url.pathname === '/api/students/') {
     if (!only(['school', 'class_name', 'class', 'section', 'search', 'q', 'approval_status', 'pending', 'active',
-               'page', 'page_size'])) return null;
+               'id_card', 'page', 'page_size'])) return null;
+    const idCard = p.get('id_card');
+    if (idCard !== null && !['all', 'sent', 'not_sent'].includes(idCard)) return null;
     const filters = {};
     const school = p.get('school') || '';
     if (school && !LOWER_UUID.test(school)) return null;
@@ -719,6 +721,7 @@ function readsCall(url) {
     const search = (p.get('search') || p.get('q') || '').trim();
     if (search) filters.search = search;
     if (p.has('active')) filters.active = p.get('active');
+    if (idCard) filters.id_card = idCard;
     const page = p.get('page') || '';
     if (page && !/^[1-9][0-9]{0,5}$/.test(page)) return null;
     return { fn: 'student_list', body: { filters, base, page, page_size: pageSize || '' } };
@@ -1063,6 +1066,131 @@ async function writesToSupabase(request, env, url, bodyBytes) {
   }
 }
 
+// ---- Phase 6: ID card requests and the ID office panel on Supabase ----
+//
+// supabase/store_idcards.sql, for Supabase tokens when KV "sb_idcards" is "on":
+//   GET  /api/id-card-requests/[<id>/[csv/]]   POST /api/id-card-requests/[<id>/status/]
+//   GET  /api/id-office/schools/[<id>/]        GET|POST /api/id-office/classes/   DELETE /api/id-office/classes/<id>/
+// Odd parameters, other methods and anything Supabase hands back (status 0) go to Django. A write Supabase may
+// have made but did not confirm gets a 503, never a second try on Django. Photos and teacher logins stay on Django.
+const IDCARD_PATH = /^\/api\/id-card-requests\/(?:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(?:(status|csv)\/)?)?$/;
+const OFFICE_PATH = /^\/api\/id-office\/(schools|classes)\/(?:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/)?$/;
+const IDCARD_READ_ANSWERS = new Set([200, 400, 404]);
+const IDCARD_WRITE_ANSWERS = new Set([200, 201, 204, 400, 403]);
+
+// Which function, with what arguments; null = Django.
+function idcardCall(method, url) {
+  const p = url.searchParams;
+  const keys = [...p.keys()];
+  if (new Set(keys).size !== keys.length) return null;
+  const only = (allowed) => keys.every((k) => allowed.includes(k));
+  const uuidOk = (k) => !p.get(k) || LOWER_UUID.test(p.get(k));
+  const pageOk = () => (!p.get('page') || /^[1-9][0-9]{0,5}$/.test(p.get('page')))
+    && (!p.get('page_size') || /^[0-9]{1,9}$/.test(p.get('page_size')));
+  const pick = (names) => Object.fromEntries(names.filter((k) => p.has(k)).map((k) => [k, p.get(k)]));
+  const base = url.toString();
+  let m = url.pathname.match(IDCARD_PATH);
+  if (m) {
+    const [, id, sub] = m;
+    if (method === 'GET' && !id) {
+      if (!only(['school', 'branch', 'status', 'search', 'page', 'page_size']) || !uuidOk('school') || !uuidOk('branch')
+          || !pageOk()) return null;
+      return { fn: 'idcard_list', read: true,
+               args: { filters: pick(['school', 'branch', 'status', 'search']), base, page: p.get('page') || '',
+                       page_size: p.get('page_size') || '' } };
+    }
+    if (keys.length) return null;
+    if (method === 'GET' && id && !sub) return { fn: 'idcard_get', read: true, args: { id } };
+    if (method === 'GET' && sub === 'csv') return { fn: 'idcard_csv', read: true, csv: true, args: { id } };
+    if (method === 'POST' && !id) return { fn: 'idcard_send', body: true, args: {} };
+    if (method === 'POST' && sub === 'status') return { fn: 'idcard_set_status', body: true, args: { id } };
+    return null;
+  }
+  m = url.pathname.match(OFFICE_PATH);
+  if (!m) return null;
+  const [, kind, id] = m;
+  if (kind === 'schools') {
+    if (method !== 'GET') return null;
+    if (id) return keys.length ? null : { fn: 'office_schools', read: true, args: { id } };
+    if (!only(['search', 'has_new', 'page', 'page_size']) || !pageOk()) return null;
+    return { fn: 'office_schools', read: true,
+             args: { id: '', filters: pick(['search', 'has_new']), base, page: p.get('page') || '',
+                     page_size: p.get('page_size') || '' } };
+  }
+  if (method === 'GET' && !id) {
+    if (!only(['school', 'branch']) || !uuidOk('school') || !uuidOk('branch')) return null;
+    return { fn: 'office_classes', read: true, args: { filters: pick(['school', 'branch']) } };
+  }
+  if (keys.length) return null;
+  if (method === 'POST' && !id) return { fn: 'office_class_add', body: true, args: {} };
+  if (method === 'DELETE' && id) return { fn: 'office_class_remove', args: { id } };
+  return null;
+}
+
+function idcardUncertain(request) {
+  return attachCors(new Response(JSON.stringify({ detail: 'This could not be confirmed. Refresh before trying again.' }), {
+    status: 503,
+    headers: { 'content-type': 'application/json', 'x-served-by': 'supabase', 'cache-control': 'no-store' },
+  }), request);
+}
+
+async function idcardsToSupabase(request, env, url, bodyBytes) {
+  if (!env.STORE_EDGE_SECRET) return null;
+  const call = idcardCall(request.method, url);
+  if (!call || bearerAlg(request) !== 'ES256') return null;
+  if (call.body) {
+    if (!/^application\/json\s*(;|$)/i.test(request.headers.get('content-type') || '')) return null;
+    let data;
+    try {
+      data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bodyBytes || new Uint8Array()));
+    } catch (_) {
+      return null;
+    }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+    call.args.data = data;
+  }
+  const [origin, switchValue] = await Promise.all([
+    env.CONFIG.get('sb_origin', { cacheTtl: 60 }),
+    env.CONFIG.get('sb_idcards', { cacheTtl: 60 }),
+  ]);
+  if (!origin || switchValue !== 'on') return null;
+  const headers = { 'x-store-edge': env.STORE_EDGE_SECRET, 'cache-control': 'no-store' };
+  let res;
+  try {
+    res = await fetch(new URL(`/rpc/${call.fn}`, origin).toString(), {
+      method: 'POST',
+      headers: { 'x-store-edge': env.STORE_EDGE_SECRET, Authorization: request.headers.get('Authorization'),
+                 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify(call.args),
+      signal: AbortSignal.timeout(SUPABASE_TIMEOUT_MS * 2),
+    });
+  } catch (_) {
+    return call.read ? null : idcardUncertain(request);
+  }
+  try {
+    if (await postgrestRejectedJwt(res.clone())) return null;
+    if (res.status !== 200) return call.read ? null : idcardUncertain(request);
+    const answer = await res.json();
+    if (answer && answer.status === 0) return null;
+    const allowed = call.read ? IDCARD_READ_ANSWERS : IDCARD_WRITE_ANSWERS;
+    if (!answer || !allowed.has(answer.status)) return call.read ? null : idcardUncertain(request);
+    delete headers['x-store-edge'];
+    headers['x-served-by'] = 'supabase';
+    if (answer.status === 204) return attachCors(new Response(null, { status: 204, headers }), request);
+    if (call.csv && answer.status === 200) {
+      const { filename, text } = answer.body || {};
+      if (typeof filename !== 'string' || typeof text !== 'string' || !/^[A-Za-z0-9-]+\.csv$/.test(filename)) return null;
+      return attachCors(new Response(text, { status: 200, headers: { ...headers, 'content-type': 'text/csv; charset=utf-8',
+        'content-disposition': `attachment; filename="${filename}"` } }), request);
+    }
+    return attachCors(new Response(JSON.stringify(answer.body), {
+      status: answer.status, headers: { ...headers, 'content-type': 'application/json' },
+    }), request);
+  } catch (_) {
+    return call.read ? null : idcardUncertain(request);
+  }
+}
+
 async function bossToSupabase(request, env, url) {
   if (request.method !== 'GET' || !env.STORE_EDGE_SECRET) return null;
   const fn = BOSS_PATHS[url.pathname];
@@ -1210,6 +1338,11 @@ export default {
 
     if (request.method !== 'GET' && ADMIN_PATH.test(url.pathname)) {
       const sb = await writesToSupabase(request, env, url, bodyBytes);
+      if (sb) return sb;
+    }
+
+    if (url.pathname.startsWith('/api/id-card-requests/') || url.pathname.startsWith('/api/id-office/')) {
+      const sb = await idcardsToSupabase(request, env, url, bodyBytes);
       if (sb) return sb;
     }
 

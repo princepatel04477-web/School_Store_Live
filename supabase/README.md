@@ -109,3 +109,16 @@ page), variants (cursor by SKU) and city prices, as lists and single items, with
 Django's object checks. Writes stay on Django: they clear its caches and log price changes. The Worker
 sends them only for Supabase tokens and only when KV `sb_admin` is `on`. Check with `parity_admin.py`
 (64 scenarios; on a database without `store_api.photo_meta` it masks the thumbnails of real photos).
+
+## Phase 6: ID card requests and the ID office panel
+
+`store_idcards.sql` answers the ID card screens: the request list (pages of 25, up to 50), one request,
+sending children for ID cards, the office's status changes (a cancel clears the children's Sent marker
+unless a newer request still carries them), the CSV for the printer, the office's school list and its
+classes (list, add divisions, remove an empty class). Apply it after `store_writes.sql`; it also needs the
+`_student_row` and `_student_list_ok` from this branch's `store_panel.sql` and `store_parent.sql`, which add
+the Sent marker and the `id_card` filter to the student list. Every check runs before anything is written;
+an unknown id, an unusual body or a role it does not know goes back to Django (status 0). Student photos,
+teacher logins and the office's teacher list stay on Django. The Worker sends these only for Supabase
+tokens and only when KV `sb_idcards` is `on`; a write Supabase did not confirm gets a 503, never a second
+try on Django. Check with `parity_idcards.py` (94 scenarios; run with `USE_LOCMEM_CACHE=1` if no Redis).
