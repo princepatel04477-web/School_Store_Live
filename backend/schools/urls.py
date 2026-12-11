@@ -1,5 +1,13 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
+from .id_cards import (
+    IdCardRequestViewSet,
+    IdOfficeClassesView,
+    IdOfficeSchoolsView,
+    IdOfficeStudentPhotoView,
+    IdOfficeTeacherPasswordView,
+    IdOfficeTeachersView,
+)
 from .views import CityViewSet, SchoolBranchViewSet, SchoolClassViewSet, SchoolViewSet, StudentImportViewSet, StudentViewSet
 
 router = DefaultRouter()
@@ -9,6 +17,7 @@ router.register("branches", SchoolBranchViewSet, basename="branch")
 router.register("classes", SchoolClassViewSet, basename="school-class")
 router.register("students", StudentViewSet, basename="student")
 router.register("student-imports", StudentImportViewSet, basename="student-import")
+router.register("id-card-requests", IdCardRequestViewSet, basename="id-card-request")
 
 urlpatterns = [
     # Convenience alias: upload straight to /api/students/import/
@@ -17,5 +26,13 @@ urlpatterns = [
         StudentImportViewSet.as_view({"post": "create"}),
         name="student-import-upload",
     ),
+    path("id-office/schools/", IdOfficeSchoolsView.as_view()),
+    path("id-office/schools/<uuid:pk>/", IdOfficeSchoolsView.as_view()),
+    path("id-office/classes/", IdOfficeClassesView.as_view()),
+    path("id-office/classes/<uuid:pk>/", IdOfficeClassesView.as_view()),
+    path("id-office/teachers/", IdOfficeTeachersView.as_view()),
+    path("id-office/teachers/<uuid:pk>/", IdOfficeTeachersView.as_view()),
+    path("id-office/teachers/<uuid:pk>/password/", IdOfficeTeacherPasswordView.as_view()),
+    path("id-office/students/<uuid:pk>/photo/", IdOfficeStudentPhotoView.as_view()),
     path("", include(router.urls)),
 ]

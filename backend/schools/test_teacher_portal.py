@@ -13,7 +13,7 @@ from rest_framework.test import APIClient
 from accounts.models import User
 from accounts.serializers import build_tokens_for_user
 
-from .models import City, School, SchoolBranch, Student
+from .models import City, School, SchoolBranch, SchoolClass, Student
 
 MEDIA = Path(tempfile.mkdtemp(prefix="teacher-portal-media-"))
 
@@ -76,15 +76,14 @@ class TeacherPortalTests(TestCase):
         )
         self.assertEqual(token.status_code, 200)
 
-    def test_teacher_adds_sections_and_duplicate_is_refused(self):
+    def test_teacher_sees_classes_but_cannot_add_or_remove_them(self):
+        # Classes are made by the ID office (test_id_cards.py); teachers only read them.
+        SchoolClass.objects.create(school=self.school, branch=self.branch, class_name="1", section="A")
+        b = SchoolClass.objects.create(school=self.school, branch=self.branch, class_name="1", section="B")
         client = login(self.teacher)
-        for section in ("A", "b"):
-            res = client.post("/api/classes/", {"class_name": "1", "section": section}, format="json")
-            self.assertEqual(res.status_code, 201, res.data)
-        self.assertEqual(res.data["label"], "1B")
-        self.assertEqual(res.data["branch"], self.branch.id)
-        again = client.post("/api/classes/", {"class_name": "1", "section": "A"}, format="json")
-        self.assertEqual(again.status_code, 400)
+        res = client.post("/api/classes/", {"class_name": "1", "section": "C"}, format="json")
+        self.assertEqual(res.status_code, 403)
+        self.assertEqual(client.delete(f"/api/classes/{b.id}/").status_code, 403)
         labels = [row["label"] for row in client.get("/api/classes/").data["results"]]
         self.assertEqual(labels, ["1A", "1B"])
         self.assertEqual(login(self.other_teacher).get("/api/classes/").data["results"], [])
@@ -196,8 +195,8 @@ class TeacherPortalPolishTests(TestCase):
 
     def test_class_tiles_show_student_and_photo_counts(self):
         teacher = login(self.teacher)
-        teacher.post("/api/classes/", {"class_name": "1", "section": "A"}, format="json")
-        teacher.post("/api/classes/", {"class_name": "2", "section": "A"}, format="json")
+        SchoolClass.objects.create(school=self.school, branch=self.branch, class_name="1", section="A")
+        SchoolClass.objects.create(school=self.school, branch=self.branch, class_name="2", section="A")
         Student.objects.create(
             name="Bina", gr_number="GR9", class_name="Class 1", section="A",
             school=self.school, branch=self.branch, city=self.city,
@@ -205,16 +204,8 @@ class TeacherPortalPolishTests(TestCase):
         rows = {r["label"]: r for r in teacher.get("/api/classes/").data["results"]}
         self.assertEqual(rows["1A"]["student_count"], 2)
         self.assertEqual(rows["1A"]["photo_count"], 0)
+        self.assertEqual(rows["1A"]["not_sent_count"], 2)
         self.assertEqual(rows["2A"]["student_count"], 0)
-
-    def test_class_with_students_cannot_be_removed_but_empty_one_can(self):
-        teacher = login(self.teacher)
-        full = teacher.post("/api/classes/", {"class_name": "1", "section": "A"}, format="json").data
-        empty = teacher.post("/api/classes/", {"class_name": "3", "section": "C"}, format="json").data
-        self.assertEqual(teacher.delete(f"/api/classes/{full['id']}/").status_code, 400)
-        self.assertEqual(teacher.delete(f"/api/classes/{empty['id']}/").status_code, 204)
-        labels = [r["label"] for r in teacher.get("/api/classes/").data["results"]]
-        self.assertEqual(labels, ["1A"])
 
     def test_removing_a_student_with_an_order_hides_them_without_crashing(self):
         teacher = login(self.teacher)

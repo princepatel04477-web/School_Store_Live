@@ -32,6 +32,9 @@ export type TeacherStudent = {
   branch_name?: string | null;
   city?: string | null;
   grade?: string | null;
+  /** Amber "Not sent" until the teacher sends the card to the ID office. */
+  id_card_status?: 'SENT' | 'NOT_SENT';
+  id_card_sent_at?: string | null;
 };
 
 /** The server keeps "Class 1"; the picker uses "1". Map either form to a picker value. */

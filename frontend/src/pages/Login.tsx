@@ -14,6 +14,7 @@ const ROLE_LABEL: Record<string, string> = {
   TEACHER: 'Teacher',
   PARENT: 'Parent',
   RETAILER: 'Shop',
+  ID_OFFICE: 'ID office',
 };
 
 /**

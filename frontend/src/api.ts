@@ -2,7 +2,7 @@ import { Preferences } from '@capacitor/preferences';
 import { isNativeApp } from './native/nativePlatform';
 import { purgeSavedData } from './store/persist';
 
-export type Role='PARENT'|'TEACHER'|'SCHOOL_ADMIN'|'ADMIN'|'BOSS'|'RETAILER';
+export type Role='PARENT'|'TEACHER'|'SCHOOL_ADMIN'|'ADMIN'|'BOSS'|'RETAILER'|'ID_OFFICE';
 export type User={id:string;username:string;role:Role;city?:string|null;city_name?:string|null;city_state?:string|null;school?:{name:string}|string|null;school_name?:string|null;school_code?:string|null;branch?:string|null;branch_name?:string|null;all_schools_access?:boolean;issued_password?:string|null;phone?:string;email?:string;first_name?:string;last_name?:string;is_active?:boolean;created_at?:string};
 export type CustomisationField = {
   key: string;

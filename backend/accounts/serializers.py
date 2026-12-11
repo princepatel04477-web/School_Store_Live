@@ -72,7 +72,7 @@ class UserSerializer(serializers.ModelSerializer):
             return None
         if obj.role != User.Role.TEACHER:
             return None
-        if actor.role in (User.Role.BOSS, User.Role.ADMIN, User.Role.SCHOOL_ADMIN) or getattr(actor, "is_superuser", False):
+        if actor.role in (User.Role.BOSS, User.Role.ADMIN, User.Role.SCHOOL_ADMIN, User.Role.ID_OFFICE) or getattr(actor, "is_superuser", False):
             return obj.get_issued_password() or None
         return None
 

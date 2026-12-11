@@ -334,6 +334,9 @@ class Student(UUIDModel):
         choices=ApprovalStatus.choices,
         default=ApprovalStatus.APPROVED,
     )
+    # Set when the teacher sends this child's ID card to the ID office; cleared when
+    # anything printed on the card changes afterwards, so it is sent again.
+    id_card_sent_at = models.DateTimeField(null=True, blank=True)
     source = models.CharField(
         max_length=24,
         choices=Source.choices,
@@ -589,3 +592,82 @@ class SchoolClass(UUIDModel):
 
     def __str__(self) -> str:
         return f"{self.school.name} - {self.label}"
+
+
+# Everything printed on an ID card. Changing one of these after the card was sent
+# puts the student back to "Not sent".
+ID_CARD_FIELDS = (
+    "name", "gr_number", "grade_id", "class_name", "section", "gender", "date_of_birth",
+    "blood_group", "father_or_guardian_name", "address", "roster_phone",
+)
+
+
+
+def card_values(student) -> tuple:
+    """The card's details, with the class compared the way it prints ("1" and "Class 1" match)."""
+    values = []
+    for f in ID_CARD_FIELDS:
+        v = getattr(student, f)
+        if f == "class_name":
+            v = (v or "").strip()
+            for prefix in ("Class ", "class ", "Std ", "std "):
+                v = v.removeprefix(prefix)
+            v = v.strip().lower()
+        elif f == "grade_id":
+            continue  # the class name above already says which class it is
+        values.append(v)
+    return tuple(values)
+
+
+class IdCardRequest(UUIDModel):
+    """A batch of students' ID cards a teacher sends to the ID office. No payment."""
+
+    class Status(models.TextChoices):
+        NEW = "NEW", "New"
+        PRINTING = "PRINTING", "Printing"
+        DELIVERED = "DELIVERED", "Delivered"
+        CANCELLED = "CANCELLED", "Cancelled"
+
+    request_number = models.CharField(max_length=20, unique=True)
+    school = models.ForeignKey(School, on_delete=models.CASCADE, related_name="id_card_requests")
+    branch = models.ForeignKey(
+        SchoolBranch, on_delete=models.SET_NULL, null=True, blank=True, related_name="id_card_requests"
+    )
+    city = models.ForeignKey(City, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    sent_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    sent_by_name = models.CharField(max_length=150, blank=True, default="")
+    note = models.TextField(blank=True, default="")
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.NEW)
+    office_note = models.TextField(blank=True, default="")
+    student_count = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["school", "created_at"], name="idx_idreq_school_at"),
+            models.Index(fields=["branch", "created_at"], name="idx_idreq_branch_at"),
+            models.Index(fields=["status", "created_at"], name="idx_idreq_status_at"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.request_number} ({self.school.name}, {self.student_count} cards)"
+
+
+class IdCardRequestStudent(UUIDModel):
+    """One child in a request, with a copy of the card details as they were when sent."""
+
+    request = models.ForeignKey(IdCardRequest, on_delete=models.CASCADE, related_name="students")
+    student = models.ForeignKey(
+        Student, on_delete=models.SET_NULL, null=True, blank=True, related_name="id_card_request_rows"
+    )
+    details = models.JSONField(default=dict)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["request", "student"], name="uniq_idreq_student"),
+        ]
+        indexes = [models.Index(fields=["student"], name="idx_idreq_row_student")]

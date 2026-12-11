@@ -9,7 +9,7 @@ from common.constants import normalize_class_name
 from common.exceptions import Conflict
 from common.models import ImportJob
 
-from .models import City, Grade, School, SchoolBranch, SchoolClass, Student, StudentMeasurement
+from .models import City, Grade, School, SchoolBranch, SchoolClass, Student, StudentMeasurement, card_values
 
 
 class CitySerializer(serializers.ModelSerializer):
@@ -124,6 +124,7 @@ class StudentSerializer(serializers.ModelSerializer):
     grade_name = serializers.CharField(source="grade.name", read_only=True)
     city_name = serializers.CharField(source="city.name", read_only=True, default=None)
     photo_url = serializers.SerializerMethodField()
+    id_card_status = serializers.SerializerMethodField()
     # Optional: school staff get it filled from their JWT scope, Admins must pass
     # a school inside their city.
     school = serializers.PrimaryKeyRelatedField(
@@ -161,6 +162,8 @@ class StudentSerializer(serializers.ModelSerializer):
             "approval_status",
             "source",
             "active",
+            "id_card_sent_at",
+            "id_card_status",
             "created_at",
         )
         read_only_fields = (
@@ -177,12 +180,18 @@ class StudentSerializer(serializers.ModelSerializer):
             "photo_consent_at",
             "approval_status",
             "source",
+            "id_card_sent_at",
+            "id_card_status",
             "created_at",
         )
         # The auto-generated UniqueTogetherValidator for (school, gr_number)
         # would demand `school` even when the JWT scope supplies it, so
         # uniqueness is checked explicitly below with one indexed lookup.
         validators = []
+
+    def get_id_card_status(self, obj):
+        """SENT once the teacher sent the card to the ID office, NOT_SENT until then."""
+        return "SENT" if getattr(obj, "id_card_sent_at", None) else "NOT_SENT"
 
     def get_photo_url(self, obj):
         # Private: served only through the scoped API (StudentViewSet.photo), never /media/.
@@ -262,6 +271,16 @@ class StudentSerializer(serializers.ModelSerializer):
         validated_data["source"] = Student.Source.STAFF
         validated_data["approval_status"] = Student.ApprovalStatus.APPROVED
         return super().create(validated_data)
+
+    def update(self, instance, validated_data):
+        # A card already sent goes back to "Not sent" when anything printed on it changes.
+        # Compared after saving: Student.save() normalises the class ("1" -> "Class 1").
+        before = card_values(instance)
+        instance = super().update(instance, validated_data)
+        if instance.id_card_sent_at and card_values(instance) != before:
+            Student.objects.filter(pk=instance.pk).update(id_card_sent_at=None)
+            instance.id_card_sent_at = None
+        return instance
 
 
 class SchoolClassSerializer(serializers.ModelSerializer):

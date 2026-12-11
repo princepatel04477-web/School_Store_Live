@@ -705,3 +705,325 @@ button.tp-student {
 .selection-summary-bar.is-hidden {
   display: none !important;
 }
+
+/* ---------- ID card sent marker ----------
+   Amber "Not sent" until the teacher sends the card to the ID office, green "Sent" after.
+   A bookmark on the row's top edge plus a line down its left edge (inset, not a shadow). */
+
+.tp-marked {
+  --mark-wait: #b45309;
+  --mark-wait-soft: #fff1df;
+  --mark-sent: #15803d;
+  --mark-sent-soft: #e3f4e9;
+  position: relative;
+  padding-left: 14px;
+}
+
+.tp-line-wait {
+  box-shadow: inset 4px 0 0 var(--mark-wait, #b45309);
+}
+
+.tp-line-sent {
+  box-shadow: inset 4px 0 0 var(--mark-sent, #15803d);
+}
+
+.tp-mark {
+  display: inline-block;
+  padding: 3px 7px 9px;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  line-height: 1.2;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% calc(100% - 6px), 0 100%);
+}
+
+.tp-mark-wait {
+  background: var(--mark-wait, #b45309);
+}
+
+.tp-mark-sent {
+  background: var(--mark-sent, #15803d);
+}
+
+/* On a list row the bookmark hangs from the top edge, left of the chevron. */
+.tp-marked > .tp-mark {
+  position: absolute;
+  top: -1px;
+  right: 36px;
+}
+
+.tp-marked .tp-student-body {
+  padding-right: 64px;
+}
+
+.tp-tag-wait {
+  background: #fff1df;
+  color: #b45309;
+}
+
+.tp-tag-sent {
+  background: #e3f4e9;
+  color: #15803d;
+}
+
+/* Status strip on a student's form */
+.tp-card-state {
+  --mark-wait: #b45309;
+  --mark-sent: #15803d;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 0 12px 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--paper-raised);
+  font-size: 14px;
+  color: var(--ink-soft);
+}
+
+.tp-card-state > span:last-child {
+  padding-top: 8px;
+}
+
+.tp-card-state > .tp-mark {
+  flex-shrink: 0;
+  margin-top: -1px;
+}
+
+.tp-hint {
+  margin: 4px 0 0;
+  color: var(--ink-faint);
+  font-size: 13px;
+}
+
+.tp-sections-sm button {
+  min-height: 36px;
+  font-size: 14px;
+}
+
+/* ---------- Send tab: tick students ---------- */
+
+.tp-pick-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink-soft);
+  font-size: 14px;
+}
+
+.tp-pick {
+  cursor: pointer;
+}
+
+.tp-pick input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+
+.tp-check {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  border: 1.5px solid var(--ink-faint);
+  border-radius: var(--radius-sm);
+  background: var(--paper-raised);
+  color: #fff;
+}
+
+.tp-pick.is-on {
+  border-color: var(--brand);
+}
+
+.tp-pick.is-on .tp-check {
+  border-color: var(--brand);
+  background: var(--brand);
+}
+
+.tp-pick input:focus-visible + .tp-check {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.tp-send-form {
+  margin-top: 12px;
+}
+
+.tp-send-bar {
+  position: sticky;
+  bottom: calc(60px + env(safe-area-inset-bottom, 0px));
+  z-index: 10;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--paper-raised);
+  font-size: 14px;
+  color: var(--ink-soft);
+}
+
+.tp-sent-box {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  margin-bottom: 12px;
+}
+
+.tp-shop-toggle {
+  display: block;
+  margin-top: 18px;
+}
+
+/* ---------- ID card request view (teacher and ID office) ---------- */
+
+.io-summary {
+  margin-bottom: 12px;
+}
+
+.io-summary-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.io-summary-top > div {
+  display: grid;
+  gap: 2px;
+}
+
+.io-summary-top b {
+  font-size: 17px;
+}
+
+.io-summary-top small {
+  color: var(--ink-faint);
+  font-size: 13px;
+}
+
+.io-note {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper);
+  font-size: 14px;
+  white-space: pre-wrap;
+}
+
+.io-note > span {
+  color: var(--ink-faint);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.io-warn {
+  color: #b45309;
+}
+
+.io-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.io-actions .tp-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.io-card-row {
+  align-items: flex-start;
+}
+
+/* ---------- ID office panel ---------- */
+
+.io-nav {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.io-branch {
+  margin-bottom: 12px;
+}
+
+.io-class-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin: 16px 0 8px;
+}
+
+.io-class-group {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--paper-raised);
+}
+
+.io-divisions {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 8px;
+}
+
+.io-division {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper);
+}
+
+.io-division strong {
+  font-family: var(--font-display);
+  font-size: 20px;
+  line-height: 1;
+  color: var(--brand);
+}
+
+.io-division small {
+  color: var(--ink-faint);
+  font-size: 12px;
+}
+
+.io-code {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.06em;
+  color: var(--ink);
+}
+
+.io-gap {
+  margin-top: 14px;
+}
+
+.io-teacher {
+  flex-wrap: wrap;
+}
+
+.io-teacher .tp-student-body {
+  flex-basis: 100%;
+}
+
+.io-teacher-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
