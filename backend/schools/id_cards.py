@@ -479,12 +479,24 @@ class IdOfficeTeachersView(APIView):
         school_id = request.query_params.get("school")
         if not school_id:
             raise ValidationError({"school": "Choose a school."})
+        # Every login that can fill this school's ID card forms, whoever made it (this office,
+        # the boss panel or the admin portal): its teachers, its school admins, and teachers
+        # who cover every school. Only this school's own teachers can be changed here.
         qs = (
             User.objects.select_related("city", "school", "branch")
-            .filter(role=User.Role.TEACHER, school_id=school_id)
-            .order_by("-is_active", "first_name", "username")[:200]
+            .filter(
+                Q(school_id=school_id, role__in=[User.Role.TEACHER, User.Role.SCHOOL_ADMIN])
+                | Q(role=User.Role.TEACHER, all_schools_access=True)
+            )
+            .order_by("-is_active", "first_name", "username")[:300]
         )
-        return Response({"results": UserSerializer(qs, many=True, context={"request": request}).data})
+        rows = UserSerializer(qs, many=True, context={"request": request}).data
+        for row, user in zip(rows, qs):
+            row["office_can_change"] = (
+                user.role == User.Role.TEACHER and not user.all_schools_access and str(user.school_id) == str(school_id)
+            )
+            row["password_kept"] = bool(user.issued_password_token)
+        return Response({"results": rows})
 
     def post(self, request):
         school = get_object_or_404(School.objects.select_related("city"), pk=request.data.get("school"))
@@ -532,7 +544,11 @@ class IdOfficeTeachersView(APIView):
         return Response(UserSerializer(user, context={"request": request}).data, status=status.HTTP_201_CREATED)
 
     def _teacher(self, pk):
-        return get_object_or_404(User.objects.select_related("city", "school", "branch"), pk=pk, role=User.Role.TEACHER)
+        # School admins and every-school teachers are shown but managed from the boss panel.
+        return get_object_or_404(
+            User.objects.select_related("city", "school", "branch"),
+            pk=pk, role=User.Role.TEACHER, all_schools_access=False, school__isnull=False,
+        )
 
     def patch(self, request, pk=None):
         teacher = self._teacher(pk)
@@ -553,7 +569,7 @@ class IdOfficeTeacherPasswordView(APIView):
     permission_classes = [IsIdOffice]
 
     def post(self, request, pk=None):
-        teacher = get_object_or_404(User, pk=pk, role=User.Role.TEACHER)
+        teacher = get_object_or_404(User, pk=pk, role=User.Role.TEACHER, all_schools_access=False, school__isnull=False)
         pin = _six_digits()
         teacher.set_password(pin)
         teacher.set_issued_password(pin)

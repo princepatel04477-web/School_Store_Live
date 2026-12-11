@@ -240,6 +240,30 @@ class IdCardRequestTests(TestCase):
         pin = office.post(f"/api/id-office/teachers/{res.data['id']}/password/").data["issued_password"]
         self.assertEqual(len(pin), 6)
 
+    def test_office_sees_every_login_of_the_school_but_changes_only_its_teachers(self):
+        admin = User.objects.create_user(
+            username="id_schooladmin", password="x", role=User.Role.SCHOOL_ADMIN, school=self.school, branch=self.branch
+        )
+        roaming = User.objects.create_user(
+            username="id_roaming", password="x", role=User.Role.TEACHER, all_schools_access=True
+        )
+        office = login(self.office)
+        rows = {r["username"]: r for r in office.get(f"/api/id-office/teachers/?school={self.school.id}").data["results"]}
+        self.assertEqual(set(rows), {self.teacher.username, admin.username, roaming.username})
+        self.assertNotIn(self.other_teacher.username, rows)
+        self.assertTrue(rows[self.teacher.username]["office_can_change"])
+        self.assertFalse(rows[self.teacher.username]["password_kept"])
+        self.assertFalse(rows[admin.username]["office_can_change"])
+        self.assertEqual(rows[admin.username]["branch_name"], "North")
+        self.assertFalse(rows[roaming.username]["office_can_change"])
+        for u in (admin, roaming):
+            self.assertEqual(office.post(f"/api/id-office/teachers/{u.id}/password/").status_code, 404)
+            self.assertEqual(office.patch(f"/api/id-office/teachers/{u.id}/", {"is_active": False}, format="json").status_code, 404)
+        pin = office.post(f"/api/id-office/teachers/{self.teacher.id}/password/").data["issued_password"]
+        again = {r["username"]: r for r in office.get(f"/api/id-office/teachers/?school={self.school.id}").data["results"]}
+        self.assertTrue(again[self.teacher.username]["password_kept"])
+        self.assertEqual(again[self.teacher.username]["issued_password"], pin)
+
     def test_office_school_list_counts_new_requests(self):
         self.send(login(self.teacher), self.a)
         rows = {r["name"]: r for r in login(self.office).get("/api/id-office/schools/").data["results"]}

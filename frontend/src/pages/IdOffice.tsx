@@ -34,6 +34,13 @@ type SchoolDetail = {
   branches: Array<{ id: string; name: string }>;
 };
 
+/** A login that can fill this school's ID card forms, whoever made it. */
+type SchoolLogin = User & {
+  /** Only this school's own teachers can be paused or given a new password here. */
+  office_can_change?: boolean;
+  password_kept?: boolean;
+};
+
 type OfficeClass = {
   id: string;
   school: string;
@@ -368,7 +375,7 @@ function SchoolPage() {
             {(
               [
                 ['classes', 'Classes'],
-                ['teachers', 'Teacher logins'],
+                ['teachers', 'ID card logins'],
                 ['requests', 'Requests'],
               ] as Array<[SchoolTab, string]>
             ).map(([v, label]) => (
@@ -610,7 +617,7 @@ function TeachersPanel({ school }: { school: SchoolDetail }) {
 
   const teachers = useQuery({
     queryKey: ['io-teachers', school.id],
-    queryFn: () => api<{ results: User[] }>(`/id-office/teachers/?school=${school.id}`),
+    queryFn: () => api<{ results: SchoolLogin[] }>(`/id-office/teachers/?school=${school.id}`),
   });
   const list = teachers.data?.results || [];
   const refresh = () => {
@@ -726,33 +733,58 @@ function TeachersPanel({ school }: { school: SchoolDetail }) {
         </div>
       ) : list.length === 0 ? (
         <div className="tp-empty io-gap">
-          <b>No teacher logins yet</b>
+          <b>No logins for this school yet</b>
           <p>Make one for each teacher who fills ID card forms.</p>
         </div>
       ) : (
-        <div className="tp-list io-gap">
-          {list.map((u) => (
-            <div key={u.id} className="tp-student io-teacher">
-              <span className="tp-student-body">
-                <b>{[u.first_name, u.last_name].filter(Boolean).join(' ') || 'Teacher'}</b>
-                <small>
-                  User ID <strong className="io-code">{u.username}</strong>
-                  {' · '}Password <strong className="io-code">{pins[u.id] || u.issued_password || '-'}</strong>
-                </small>
-                <small>{[u.phone, u.branch_name].filter(Boolean).join(' · ') || 'Whole school'}</small>
-                <span className={u.is_active ? 'tp-tag tp-tag-sent' : 'tp-tag tp-tag-stop'}>{u.is_active ? 'Can sign in' : 'Paused'}</span>
-              </span>
-              <span className="io-teacher-actions">
-                <button type="button" className="tp-btn tp-btn-sm" disabled={newPin.isPending} onClick={() => newPin.mutate(u)}>
-                  New password
-                </button>
-                <button type="button" className="tp-btn tp-btn-sm" disabled={toggle.isPending} onClick={() => toggle.mutate(u)}>
-                  {u.is_active ? 'Pause' : 'Turn on'}
-                </button>
-              </span>
-            </div>
-          ))}
-        </div>
+        <>
+          <p className="tp-progress io-gap">
+            {list.length} {list.length === 1 ? 'login' : 'logins'} for this school, including ones made from the boss panel.
+          </p>
+          <div className="tp-list">
+            {list.map((u) => {
+              const pin = pins[u.id] || u.issued_password;
+              const roleTag =
+                u.role === 'SCHOOL_ADMIN' ? 'School admin' : u.all_schools_access ? 'Teacher, every school' : 'Teacher';
+              return (
+                <div key={u.id} className="tp-student io-teacher">
+                  <span className="tp-student-body">
+                    <b>{[u.first_name, u.last_name].filter(Boolean).join(' ') || u.username}</b>
+                    <small>
+                      User ID <strong className="io-code">{u.username}</strong>
+                      {' · '}Password{' '}
+                      {pin ? (
+                        <strong className="io-code">{pin}</strong>
+                      ) : u.office_can_change ? (
+                        'not saved, tap New password'
+                      ) : (
+                        'not saved'
+                      )}
+                    </small>
+                    <small>
+                      {[roleTag, u.all_schools_access ? '' : u.branch_name || 'Whole school', u.phone].filter(Boolean).join(' · ')}
+                    </small>
+                    <span className={u.is_active ? 'tp-tag tp-tag-sent' : 'tp-tag tp-tag-stop'}>
+                      {u.is_active ? 'Can sign in' : 'Paused'}
+                    </span>
+                  </span>
+                  {u.office_can_change ? (
+                    <span className="io-teacher-actions">
+                      <button type="button" className="tp-btn tp-btn-sm" disabled={newPin.isPending} onClick={() => newPin.mutate(u)}>
+                        New password
+                      </button>
+                      <button type="button" className="tp-btn tp-btn-sm" disabled={toggle.isPending} onClick={() => toggle.mutate(u)}>
+                        {u.is_active ? 'Pause' : 'Turn on'}
+                      </button>
+                    </span>
+                  ) : (
+                    <small className="tp-hint">Changed from the boss panel, Teachers and ID Access.</small>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </>
       )}
     </>
   );
