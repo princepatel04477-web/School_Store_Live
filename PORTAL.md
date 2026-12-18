@@ -13,7 +13,7 @@ Rebuilt the uniform management portal cleanly from the live codebase (`origin/re
   - **Validation**: Accepts JPG, PNG, and WebP up to 8 MB. Uses Pillow's `Image.verify()` to validate binary stream headers rather than client content-type headers. Rejects corrupt files, non-images, and files > 8 MB with HTTP 400.
   - **Image Processing**: Automatically crops and centers to a square 900×900 WebP at quality 84 using `PIL.ImageOps.fit` with `LANCZOS` resampling.
   - **Storage**: Saves output to disk under `MEDIA_ROOT/products/<product_id>/<uuid>.webp`.
-  - **Catalogue Integration**: Prepends the CDN absolute URL `https://school-store.aqualite.workers.dev/media/products/<product_id>/<uuid>.webp` to the product's `images` array and flushes catalog cache. Returns the updated product representation.
+  - **Catalogue Integration**: Prepends the CDN absolute URL `https://school-store-live.colorbenz.workers.dev/media/products/<product_id>/<uuid>.webp` to the product's `images` array and flushes catalog cache. Returns the updated product representation.
 
 - **Catalogue Serializer, Scoping & Deletion**:
   - `backend/catalog/serializers.py`: Added `product_type` (`SOCKS`, `BELT`, `TIE`) to `ProductSerializer`. Auto-fills `grades` M2M using `class_from` and `class_to` range mapping (`Class 1`..`Class 12`) when explicit `grades` is not supplied.

@@ -38,7 +38,7 @@
 | 5433 (127.0.0.1) | postgres | The live School Store database, data in `E:\runtime\data\pgdata` |
 | 6379 (127.0.0.1) | redis-server | Store cache and queue |
 | 8000 (0.0.0.0) | python (waitress) | Store API and site |
-| n/a | cloudflared | Tunnel behind the public link https://school-store.aqualite.workers.dev |
+| n/a | cloudflared | Tunnel behind the public link https://school-store-live.colorbenz.workers.dev |
 
 Everything above runs from the scheduled task `SchoolStorePublic` (starts at boot as SYSTEM).
 
@@ -66,7 +66,7 @@ Get-Volume | Where-Object DriveLetter | Select-Object DriveLetter, FileSystemLab
 (Get-CimInstance Win32_Processor).VirtualizationFirmwareEnabled
 Get-WindowsFeature Hyper-V | Select-Object Name, InstallState
 Get-NetTCPConnection -State Listen | Where-Object LocalPort -in 5432,5433,6379,8000 | Select-Object LocalAddress, LocalPort
-Invoke-WebRequest https://school-store.aqualite.workers.dev -UseBasicParsing | Select-Object StatusCode, @{n='servedBy';e={$_.Headers['x-served-by']}}
+Invoke-WebRequest https://school-store-live.colorbenz.workers.dev -UseBasicParsing | Select-Object StatusCode, @{n='servedBy';e={$_.Headers['x-served-by']}}
 ```
 
 Expected:
@@ -183,7 +183,7 @@ Run and report:
 Get-VM supabase | Select-Object Name, State, CPUUsage, @{n='MemGB';e={$_.MemoryAssigned/1GB}}, AutomaticStartAction
 Get-Volume -DriveLetter C, D, E | Select-Object DriveLetter, @{n='SizeGB';e={[math]::Round($_.Size/1GB)}}, @{n='FreeGB';e={[math]::Round($_.SizeRemaining/1GB)}}
 Get-NetTCPConnection -State Listen | Where-Object LocalPort -in 5432,5433,6379,8000 | Select-Object LocalPort
-Invoke-WebRequest https://school-store.aqualite.workers.dev -UseBasicParsing | Select-Object StatusCode, @{n='servedBy';e={$_.Headers['x-served-by']}}
+Invoke-WebRequest https://school-store-live.colorbenz.workers.dev -UseBasicParsing | Select-Object StatusCode, @{n='servedBy';e={$_.Headers['x-served-by']}}
 & E:\runtime\postgres\bin\psql.exe "postgresql://postgres:<SUPABASE_DB_PASSWORD>@192.168.0.130:54322/postgres?sslmode=prefer" -c "select version();"
 ```
 
