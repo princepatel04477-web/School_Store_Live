@@ -58,12 +58,12 @@ class Base(TestCase):
         cls.other_city = City.objects.create(name=f"Pune {uid}", code=f"P{uid[:3]}", state="Maharashtra")
         cls.school = School.objects.create(name="Test Vidyalaya", code=f"TV{uid}", city=cls.city)
         cls.other_school = School.objects.create(name="Other Vidyalaya", code=f"OV{uid}", city=cls.other_city)
-        cls.boss = User.objects.create_user(username=f"boss_{uid}", password="x-Boss-Pass-91!", role=User.Role.BOSS)
+        cls.boss = User.objects.create_user(username=f"boss_{uid}", role=User.Role.BOSS)
         cls.admin = User.objects.create_user(
-            username=f"admin_{uid}", password="x-Admin-Pass-91!", role=User.Role.ADMIN, city=cls.city
+            username=f"admin_{uid}", role=User.Role.ADMIN, city=cls.city
         )
         cls.other_admin = User.objects.create_user(
-            username=f"admin2_{uid}", password="x-Admin-Pass-91!", role=User.Role.ADMIN, city=cls.other_city
+            username=f"admin2_{uid}", role=User.Role.ADMIN, city=cls.other_city
         )
         cls.shirts, _ = Category.objects.get_or_create(slug=f"shirts-{uid.lower()}", defaults={"name": "Shirts"})
         cls.ties, _ = Category.objects.get_or_create(slug=f"ties-{uid.lower()}", defaults={"name": "Ties"})

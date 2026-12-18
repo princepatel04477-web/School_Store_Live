@@ -30,7 +30,7 @@ class ConcurrentSettlementTests(TransactionTestCase):
         uid = uuid.uuid4().hex[:5].upper()
         city = City.objects.create(name=f"C {uid}", code=f"C{uid[:3]}", state="Gujarat")
         self.school = School.objects.create(name="Concurrent School", code=f"CS{uid}", city=city)
-        self.boss = User.objects.create_user(username=f"cboss_{uid}", password="x-Boss-Pass-91!", role=User.Role.BOSS)
+        self.boss = User.objects.create_user(username=f"cboss_{uid}", role=User.Role.BOSS)
         cat = Category.objects.create(slug=f"c-{uid.lower()}", name="Shirts")
         product = Product.objects.create(name="Shirt", category=cat, school=self.school, cost_price=1, selling_price=500)
         variant = ProductVariant.objects.create(product=product, sku=f"C-{uid}", size="30")
