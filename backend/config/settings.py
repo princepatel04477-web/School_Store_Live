@@ -321,6 +321,12 @@ CELERY_BEAT_SCHEDULE = {
         "task": "catalog.retrain_shoulder_model",
         "schedule": crontab(hour=3, minute=0, day_of_week=0),  # Sunday 03:00 IST
     },
+    # School commission catch-up for changes made by the Supabase store
+    # functions (they share the tables but do not run Django code).
+    "sync-school-commissions": {
+        "task": "partners.sync_commissions",
+        "schedule": crontab(minute="*/10"),
+    },
     "send-post-delivery-fit-prompts": {
         "task": "orders.send_post_delivery_fit_prompts",
         "schedule": crontab(hour=10, minute=30),  # Daily 10:30 IST

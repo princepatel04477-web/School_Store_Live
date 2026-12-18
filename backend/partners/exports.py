@@ -1,21 +1,40 @@
 import csv
 import io
+import re
+from decimal import Decimal
+
 from django.utils import timezone
 
 
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+# Values this module writes itself and that are safe to leave as they are: amounts such as
+# "-Rs. 1,234.50", plain or signed numbers and percentages, and "-" for an empty value.
+_SAFE_VALUE = re.compile(r"^(-|-?Rs\. [0-9,]+(\.[0-9]{2})?|-?[0-9][0-9,]*(\.[0-9]+)?%?)$")
+_MONEY = re.compile(r"^(-?)Rs\. ([0-9,]+(?:\.[0-9]{2})?)$")
 
 
 def sanitize_cell(value):
     """Neutralize spreadsheet formula injection in CSV/XLSX exports."""
     if value is None:
         return ""
-    if isinstance(value, (int, float)):
+    if isinstance(value, (int, float, Decimal)):
         return value
     s = str(value)
+    if _SAFE_VALUE.match(s):
+        return s
     if s and s[0] in _FORMULA_PREFIXES:
         return "'" + s
     return s
+
+
+def _xlsx_value(value):
+    """Money strings become numbers in Excel so they can be added up; everything else is sanitized text."""
+    if isinstance(value, str):
+        m = _MONEY.match(value)
+        if m:
+            amount = Decimal(m.group(2).replace(",", ""))
+            return (-amount if m.group(1) else amount), True
+    return sanitize_cell(value), False
 
 
 def format_inr_paise(paise: int) -> str:
@@ -69,7 +88,7 @@ def build_xlsx_bytes(
     header_font = Font(bold=True, color="FFFFFF")
     bold_font = Font(bold=True)
 
-    ws.append([sanitize_cell(f"SchoolStore — {title}")])
+    ws.append([sanitize_cell(f"SchoolStore: {title}")])
     ws["A1"].font = Font(bold=True, size=13)
     ws.append([sanitize_cell(f"School: {school_name} ({school_code})")])
     ws.append([sanitize_cell(f"Period: {period_label}")])
@@ -81,11 +100,18 @@ def build_xlsx_bytes(
         cell.fill = header_fill
         cell.font = header_font
 
+    def add_row(values):
+        converted = [_xlsx_value(c) for c in values]
+        ws.append([v for v, _ in converted])
+        for cell, (_, is_money) in zip(ws[ws.max_row], converted):
+            if is_money:
+                cell.number_format = '"Rs." #,##0.00;-"Rs." #,##0.00'
+
     for row in rows:
-        ws.append([sanitize_cell(c) for c in row])
+        add_row(row)
 
     if totals_row:
-        ws.append([sanitize_cell(c) for c in totals_row])
+        add_row(totals_row)
         for cell in ws[ws.max_row]:
             cell.font = bold_font
 

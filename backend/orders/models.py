@@ -297,6 +297,16 @@ class OrderItemExchange(UUIDModel):
         help_text="Leave blank to use the size the family has now.",
     )
     to_size = models.CharField(max_length=50)
+    # Only set when the replacement is sold at a different unit price than the
+    # original line (unit_price_snapshot). Blank = same price, which is the
+    # normal case for a size swap. School commission follows this price.
+    unit_price_after = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Unit price of the replacement, only when it differs from the original price.",
+    )
     reason = models.CharField(max_length=12, choices=Reason.choices)
     note = models.TextField(blank=True, default="")
     created_by = models.ForeignKey(
@@ -357,7 +367,68 @@ class OrderItemExchange(UUIDModel):
                 item.fit_feedback = OrderItem.FitFeedback.TOO_LOOSE
                 item.fit_feedback_answered_at = self.created_at or timezone.now()
                 item.save(update_fields=["fit_feedback", "fit_feedback_answered_at"])
+        if self.order_item_id:
+            from django.db import transaction
 
+            order_id = self.order_item.order_id
+            transaction.on_commit(lambda oid=order_id: _sync_commission(oid))
+
+
+
+def _sync_commission(order_id) -> None:
+    """Bring the school commission ledger in line with this order's current state."""
+    from partners.commission import sync_order_commission
+
+    sync_order_commission(order_id)
+
+
+class OrderRefund(UUIDModel):
+    """
+    Money returned to the family for an order, whole or partial.
+
+    order_item blank = an order-level refund, spread over the lines by value.
+    quantity = units physically returned (0 for a money-only refund).
+    Recorded by staff (cash/UPI refunds of COD orders, partial returns) or from
+    a Razorpay refund.processed notification (provider_refund_id, unique, so a
+    retried notification never records the same refund twice).
+    """
+
+    class Source(models.TextChoices):
+        STAFF = "STAFF", "Recorded by staff"
+        RAZORPAY = "RAZORPAY", "Razorpay"
+
+    order = models.ForeignKey(Order, on_delete=models.PROTECT, related_name="refunds")
+    order_item = models.ForeignKey(
+        OrderItem,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="refunds",
+    )
+    amount_paise = models.BigIntegerField()
+    quantity = models.PositiveIntegerField(default=0)
+    reason = models.CharField(max_length=255, blank=True, default="")
+    source = models.CharField(max_length=12, choices=Source.choices, default=Source.STAFF)
+    provider_refund_id = models.CharField(max_length=64, unique=True, null=True, blank=True)
+    idempotency_key = models.CharField(max_length=128, unique=True, null=True, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="order_refunds",
+    )
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["created_at"]
+        indexes = [models.Index(fields=["order", "created_at"], name="idx_refund_order_created")]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(amount_paise__gte=0), name="refund_amount_not_negative"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.order.order_number} refund {self.amount_paise} paise"
 
 
 class OrderStatusEvent(UUIDModel):

@@ -117,21 +117,63 @@ BEGIN
   END IF;
 END $$;
 
--- commission_payload + CommissionSectionSerializer
-CREATE OR REPLACE FUNCTION store_pay._commission(s public.schools_school, gross numeric) RETURNS jsonb
-LANGUAGE sql STABLE AS $$
-  SELECT CASE WHEN s.commission_rate IS NULL THEN jsonb_build_object(
-      'rate_set', false, 'rate', NULL, 'rate_display', 'Not set', 'basis', 'gross_sales',
-      'gross_sales', store_pay._d2(gross), 'commission_amount', NULL, 'currency', 'INR',
-      'note', 'Commission rate is not set for this school, so no commission is shown. Set it on the school record to see the amount.')
-    ELSE jsonb_build_object(
-      'rate_set', true, 'rate', store_pay._d2(s.commission_rate),
-      -- f"{rate.normalize():f}%": trailing zeros (and a bare point) dropped
-      'rate_display', rtrim(rtrim(s.commission_rate::text, '0'), '.') || '%',
-      'basis', 'gross_sales', 'gross_sales', store_pay._d2(gross),
-      'commission_amount', store_pay._q_half_even(gross * s.commission_rate / 100, 2),
-      'currency', 'INR', 'note', NULL) END
-$$;
+-- commission_payload + CommissionSectionSerializer.
+-- The partner commission ledger is the one official figure (decided 2026-12-18): the period's net
+-- commission and the amount waiting to be paid. schools_school.commission_rate is no longer used.
+DROP FUNCTION IF EXISTS store_pay._commission(public.schools_school, numeric);
+CREATE OR REPLACE FUNCTION store_pay._commission(s public.schools_school, gross numeric, d_from date, d_to date)
+RETURNS jsonb LANGUAGE plpgsql STABLE AS $$
+DECLARE
+  r record;
+  has_ledger boolean;
+  net bigint;
+  earned bigint;
+  paid bigint;
+  pct text;
+  label text;
+BEGIN
+  -- partners.commission.resolve_rule_for_date(school, d_to)
+  SELECT * INTO r FROM public.partners_schoolcommissionrule x
+  WHERE x.school_id = s.id AND x.active AND x.effective_from <= d_to
+    AND (x.effective_to IS NULL OR x.effective_to >= d_to)
+  ORDER BY x.effective_from DESC, x.created_at DESC LIMIT 1;
+  SELECT EXISTS (SELECT 1 FROM public.partners_schoolcommissionledger l WHERE l.school_id = s.id) INTO has_ledger;
+
+  IF r.id IS NULL AND NOT has_ledger THEN
+    RETURN jsonb_build_object(
+      'rate_set', false, 'rate', NULL, 'rate_display', 'Not set', 'basis', 'partner_ledger',
+      'gross_sales', store_pay._d2(gross), 'commission_amount', NULL, 'pending_amount', NULL, 'currency', 'INR',
+      'note', 'Commission is not set for this school, so no commission is shown. The Boss sets it in Commission settings.');
+  END IF;
+
+  SELECT coalesce(sum(l.commission_paise), 0) INTO net FROM public.partners_schoolcommissionledger l
+  WHERE l.school_id = s.id AND l.transaction_date BETWEEN d_from AND d_to;
+  -- get_school_commission_balances: earned (net of reversals) minus completed and reversed payments
+  SELECT coalesce(sum(l.commission_paise), 0) INTO earned FROM public.partners_schoolcommissionledger l
+  WHERE l.school_id = s.id;
+  SELECT coalesce(sum(t.amount_paise), 0) INTO paid FROM public.partners_schoolsettlement t
+  WHERE t.school_id = s.id AND t.status IN ('COMPLETED', 'REVERSED');
+
+  IF r.id IS NULL THEN
+    label := 'Earlier arrangement';
+  ELSE
+    -- f"{rate.normalize():f}%": trailing zeros (and a bare point) dropped
+    pct := rtrim(rtrim(r.default_rate_percent::text, '0'), '.') || '%';
+    label := CASE r.method
+      WHEN 'PERCENTAGE' THEN pct
+      WHEN 'FIXED_PER_UNIT' THEN 'Rs. ' || to_char(r.fixed_amount_paise / 100.0, 'FM999,999,999,990.00') || ' per unit'
+      WHEN 'PRODUCT_SPECIFIC' THEN 'Set per product'
+      ELSE pct || ', with product rates' END;
+  END IF;
+
+  RETURN jsonb_build_object(
+    'rate_set', true,
+    'rate', CASE WHEN r.method IN ('PERCENTAGE', 'DEFAULT_WITH_OVERRIDES') THEN store_pay._d2(r.default_rate_percent) END,
+    'rate_display', label, 'basis', 'partner_ledger', 'gross_sales', store_pay._d2(gross),
+    'commission_amount', store_pay._d2(net / 100.0), 'pending_amount', store_pay._d2((earned - paid) / 100.0),
+    'currency', 'INR',
+    'note', 'Counts delivered, paid orders after refunds, returns and exchanges, by the date the commission was recorded.');
+END $$;
 
 -- GET /api/panel/dashboard/
 CREATE OR REPLACE FUNCTION store_pay.panel_dashboard(p_school text DEFAULT '', p_from text DEFAULT '', p_to text DEFAULT '')
@@ -196,7 +238,7 @@ BEGIN
     'school', store_pay._school_brief(sc.school),
     'date_from', d.d_from::text, 'date_to', d.d_to::text, 'days', d.d_to - d.d_from + 1,
     'totals', t.body, 'categories', cats, 'daily', daily,
-    'commission', store_pay._commission(sc.school, t.gross),
+    'commission', store_pay._commission(sc.school, t.gross, d.d_from, d.d_to),
     'pending_students', (SELECT count(*) FROM public.schools_student st
                          WHERE st.school_id = (sc.school).id AND st.approval_status = 'PENDING'),
     'notes', jsonb_build_array(
@@ -224,7 +266,7 @@ BEGIN
   body := jsonb_build_object(
     'school', store_pay._school_brief(sc.school), 'date_from', d.d_from::text, 'date_to', d.d_to::text,
     'orders', t.n_orders, 'units', t.n_units, 'gross_sales', store_pay._d2(t.gross),
-    'commission', store_pay._commission(sc.school, t.gross));
+    'commission', store_pay._commission(sc.school, t.gross, d.d_from, d.d_to));
   IF u.role = 'BOSS' THEN
     body := body || jsonb_build_object('cost', store_pay._d2(t.cost), 'margin', store_pay._d2(t.gross - t.cost));
   END IF;

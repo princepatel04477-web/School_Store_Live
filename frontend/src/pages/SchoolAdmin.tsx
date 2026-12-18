@@ -261,10 +261,10 @@ function CommissionCard({ commission }: { commission: Commission }) {
   if (!commission.rate_set) {
     return (
       <div className="commission empty-rate">
-        <div className="rate-badge muted-badge">Rate not set</div>
+        <div className="rate-badge muted-badge">Not set</div>
         <dl>
-          <div><dt>Gross sales (basis)</dt><dd>{money2(commission.gross_sales)}</dd></div>
-          <div><dt>Commission rate</dt><dd className="muted">Not set on this school</dd></div>
+          <div><dt>Gross sales</dt><dd>{money2(commission.gross_sales)}</dd></div>
+          <div><dt>Commission arrangement</dt><dd className="muted">Not set for this school</dd></div>
           <div><dt>Commission</dt><dd className="muted">-</dd></div>
         </dl>
         <p className="fine">{commission.note}</p>
@@ -275,11 +275,14 @@ function CommissionCard({ commission }: { commission: Commission }) {
     <div className="commission">
       <div className="rate-badge">{commission.rate_display}</div>
       <dl>
-        <div><dt>Gross sales (basis)</dt><dd>{money2(commission.gross_sales)}</dd></div>
-        <div><dt>Commission rate</dt><dd>{commission.rate_display}</dd></div>
-        <div><dt>Commission ({commission.currency})</dt><dd className="big">{money2(commission.commission_amount)}</dd></div>
+        <div><dt>Gross sales</dt><dd>{money2(commission.gross_sales)}</dd></div>
+        <div><dt>Commission arrangement</dt><dd>{commission.rate_display}</dd></div>
+        <div><dt>Commission earned in period</dt><dd className="big">{money2(commission.commission_amount)}</dd></div>
+        {commission.pending_amount != null && (
+          <div><dt>Waiting to be paid</dt><dd>{money2(commission.pending_amount)}</dd></div>
+        )}
       </dl>
-
+      {commission.note && <p className="fine">{commission.note}</p>}
     </div>
   );
 }

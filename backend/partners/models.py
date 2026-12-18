@@ -235,6 +235,11 @@ class SchoolCommissionLedger(UUIDModel):
         related_name="ledger_entries",
     )
     applied_rate_label = models.CharField(max_length=64, blank=True, default="")
+    # Snapshot of the policy used for this line, so later refunds, returns and
+    # exchanges are priced with the same rate even if the rule is edited or a
+    # new rate takes effect. Exactly one of the two is set (both null = 0%).
+    rate_percent = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    fixed_per_unit_paise = models.BigIntegerField(null=True, blank=True)
     commission_paise = models.BigIntegerField(default=0)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.ELIGIBLE, db_index=True)
     idempotency_key = models.CharField(max_length=128, unique=True)
@@ -331,6 +336,33 @@ class SchoolSettlementAllocation(UUIDModel):
     )
     allocated_paise = models.BigIntegerField()
     created_at = models.DateTimeField(auto_now_add=True)
+
+
+class PartnerAdminGrant(UUIDModel):
+    """
+    Extra School Partner powers the Boss gives one Admin. Without a grant an
+    Admin can manage partner logins and read figures for schools in their city,
+    but cannot change commission rules or record settlements.
+    """
+
+    admin = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="partner_grant",
+    )
+    can_manage_commission = models.BooleanField(default=False)
+    can_record_settlements = models.BooleanField(default=False)
+    granted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="partner_grants_given",
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self) -> str:
+        return f"{self.admin_id} commission={self.can_manage_commission} settlements={self.can_record_settlements}"
 
 
 class SchoolPartnerAuditLog(UUIDModel):

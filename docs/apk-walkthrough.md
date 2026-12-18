@@ -2,7 +2,7 @@
 
 ## What it is
 A Capacitor 6 Android app that packages the full React frontend (`dist-app/`) directly inside the native APK (`android/app/src/main/assets/public`).
-The UI loads instantly from local assets without waiting for network. API requests are routed to the remote production backend at `https://school-store.aqualite.workers.dev/api`.
+The UI loads instantly from local assets without waiting for network. API requests are routed to the remote production backend at `https://school-store-live.colorbenz.workers.dev/api`.
 
 - Package: `com.colorbenz.schoolstore`, label "School Store", version 1.0 (code 1)
 - Android 7.0+ (minSdk 24), targetSdk 34

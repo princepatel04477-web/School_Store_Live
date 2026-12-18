@@ -81,6 +81,8 @@ def razorpay_webhook(request):
             store_order = None
             if o_id:
                 store_order = Order.objects.filter(razorpay_order_id=o_id).first()
+            if not store_order and event_type == "refund.processed" and p_id:
+                store_order = Order.objects.filter(razorpay_payment_id=p_id).first()
             if not store_order:
                 notes = payment_entity.get("notes", {}) or order_entity.get("notes", {})
                 if isinstance(notes, dict) and notes.get("store_order_id"):
@@ -92,7 +94,15 @@ def razorpay_webhook(request):
                 event.save(update_fields=["state", "next_try_at"])
                 return JsonResponse({"ok": True}, status=200)
 
-            if event_type in ("payment.captured", "order.paid", "payment.authorized", "payment.failed"):
+            if event_type == "refund.processed":
+                # Money went back to the family: record it once (unique refund id)
+                # and the school commission follows.
+                from .refunds import record_razorpay_refund
+
+                record_razorpay_refund(data)
+                event.state = PaymentEvent.State.PROCESSED
+                event.save(update_fields=["state"])
+            elif event_type in ("payment.captured", "order.paid", "payment.authorized", "payment.failed"):
                 # If order.paid arrived without full payment entity, ensure order_id and captured status
                 p_entity = dict(payment_entity)
                 if not p_entity:

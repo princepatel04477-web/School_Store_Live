@@ -34,6 +34,7 @@ from .commission import (
 )
 from .exports import build_csv_bytes, build_pdf_bytes, build_xlsx_bytes, format_inr_paise
 from .models import (
+    PartnerAdminGrant,
     SchoolCommissionLedger,
     SchoolCommissionRule,
     SchoolCommissionRuleItem,
@@ -59,12 +60,44 @@ def _require_boss_or_admin(user):
     raise PermissionDenied("Only Boss or city-assigned Admins may manage school partner accounts.")
 
 
+def _admin_grant(user) -> PartnerAdminGrant | None:
+    if not user or not user.is_authenticated or user.role != User.Role.ADMIN:
+        return None
+    return PartnerAdminGrant.objects.filter(admin_id=user.id).first()
+
+
+def _can_manage_commission(user) -> bool:
+    if _is_boss(user):
+        return True
+    grant = _admin_grant(user)
+    return bool(grant and grant.can_manage_commission and user.city_id)
+
+
+def _can_record_settlements(user) -> bool:
+    if _is_boss(user):
+        return True
+    grant = _admin_grant(user)
+    return bool(grant and grant.can_record_settlements and user.city_id)
+
+
+def _scope_to_admin(user, qs, school_field: str = "school"):
+    """Limit a queryset to the schools an Admin is assigned: their city, and their school if set."""
+    if _is_boss(user):
+        return qs
+    qs = qs.filter(**{f"{school_field}__city_id": user.city_id})
+    if getattr(user, "school_id", None):
+        qs = qs.filter(**{f"{school_field}_id": user.school_id})
+    return qs
+
+
 def _check_school_scope(actor, school: School):
     if _is_boss(actor):
         return
     if actor.role == User.Role.ADMIN:
         if not actor.city_id or school.city_id != actor.city_id:
             raise PermissionDenied("Admins can only manage schools in their own city.")
+        if getattr(actor, "school_id", None) and actor.school_id != school.id:
+            raise PermissionDenied("Admins can only manage their assigned school.")
         return
     if actor.role == User.Role.SCHOOL_PARTNER:
         profile = getattr(actor, "partner_profile", None)
@@ -232,11 +265,43 @@ class CommissionRuleSerializer(serializers.ModelSerializer):
             "updated_at",
         )
 
+    FROZEN_FIELDS = ("school", "method", "default_rate_percent", "fixed_amount_paise", "effective_from", "items")
+
     def validate(self, attrs):
         ef = attrs.get("effective_from", getattr(self.instance, "effective_from", None))
         et = attrs.get("effective_to", getattr(self.instance, "effective_to", None))
         if ef and et and ef > et:
             raise serializers.ValidationError({"effective_to": "End date must be on or after start date."})
+        rate = attrs.get("default_rate_percent")
+        if rate is not None and not (Decimal("0") <= rate <= Decimal("100")):
+            raise serializers.ValidationError({"default_rate_percent": "Enter a rate between 0 and 100."})
+        if attrs.get("fixed_amount_paise") is not None and attrs["fixed_amount_paise"] < 0:
+            raise serializers.ValidationError({"fixed_amount_paise": "Amount cannot be negative."})
+        for item in attrs.get("items") or []:
+            if not item.get("category") and not item.get("product"):
+                raise serializers.ValidationError({"items": "Each override needs a category or a product."})
+            r = item.get("rate_percent")
+            if r is not None and not (Decimal("0") <= r <= Decimal("100")):
+                raise serializers.ValidationError({"items": "Override rates must be between 0 and 100."})
+            if (item.get("fixed_amount_paise") or 0) < 0:
+                raise serializers.ValidationError({"items": "Override amounts cannot be negative."})
+        if self.instance is not None and self.instance.ledger_entries.exists():
+            changed = []
+            for f in self.FROZEN_FIELDS:
+                if f not in attrs:
+                    continue
+                if f == "items":
+                    changed.append(f)
+                elif getattr(self.instance, f) != attrs[f]:
+                    changed.append(f)
+            if changed:
+                raise serializers.ValidationError({
+                    "detail": (
+                        "This rule has already been used for commission, so its rates and start date "
+                        "are kept as they were. To change the rate, set an end date here and add a new "
+                        "rule from the date the new rate applies."
+                    )
+                })
         return attrs
 
     def create(self, validated_data):
@@ -299,7 +364,10 @@ class PartnerAccountViewSet(viewsets.ModelViewSet):
         _require_boss_or_admin(user)
         qs = SchoolPartnerProfile.objects.select_related("user", "user__city", "school", "school__city").order_by("-created_at")
         if not _is_boss(user):
+            # Campus logins carry their own city, so match the login's city or the school's.
             qs = qs.filter(Q(user__city_id=user.city_id) | Q(school__city_id=user.city_id))
+            if getattr(user, "school_id", None):
+                qs = qs.filter(school_id=user.school_id)
 
         params = self.request.query_params
         if params.get("school"):
@@ -554,7 +622,7 @@ class PartnerAnalyticsView(APIView):
             "period": {"date_from": d_from.isoformat(), "date_to": d_to.isoformat(), "preset": preset},
             "trend": get_sales_trend(school.id, d_from, d_to, branch_id=branch_id),
             "products": products,
-            "best_sellers": products[:5],
+            "best_sellers": [p for p in products if p["net_quantity_sold"] > 0][:5],
             "classes": get_class_wise_sales(school.id, d_from, d_to, branch_id=branch_id),
             "returns": get_returns_and_cancellations(school.id, d_from, d_to, branch_id=branch_id),
         })
@@ -763,6 +831,7 @@ class PartnerReportDownloadView(APIView):
                 ["Period Gross Commission", format_inr_paise(kpis["period_gross_commission_paise"])],
                 ["Period Refund Adjustments", format_inr_paise(kpis["period_refund_adjustments_paise"])],
                 ["Period Net Commission", format_inr_paise(kpis["period_net_commission_paise"])],
+                ["Commission Paid in Period", format_inr_paise(kpis["period_paid_paise"])],
                 ["Lifetime Commission Earned", format_inr_paise(kpis["commission_earned_paise"])],
                 ["Lifetime Commission Paid", format_inr_paise(kpis["commission_paid_paise"])],
                 ["Pending Commission Balance", format_inr_paise(kpis["pending_commission_paise"])],
@@ -820,7 +889,7 @@ class CommissionRuleViewSet(viewsets.ModelViewSet):
         if _is_boss(user):
             pass
         elif user.role == User.Role.ADMIN and user.city_id:
-            qs = qs.filter(school__city_id=user.city_id)
+            qs = _scope_to_admin(user, qs)
         elif user.role == User.Role.SCHOOL_PARTNER:
             if user.branch_id or user.must_change_password:
                 return qs.none()
@@ -836,9 +905,16 @@ class CommissionRuleViewSet(viewsets.ModelViewSet):
             qs = qs.filter(school_id=school_id)
         return qs
 
+    def check_permissions(self, request):
+        # Refuse writes before the body is validated, so a read-only user learns nothing from error text.
+        super().check_permissions(request)
+        if request.method not in permissions.SAFE_METHODS and not _can_manage_commission(request.user):
+            raise PermissionDenied("Only Boss, or an Admin the Boss has allowed, may change commission rules.")
+
     def perform_create(self, serializer):
-        if not _is_boss(self.request.user):
-            raise PermissionDenied("Only Boss may create or modify commission rules.")
+        if not _can_manage_commission(self.request.user):
+            raise PermissionDenied("Only Boss, or an Admin the Boss has allowed, may set commission rules.")
+        _check_school_scope(self.request.user, serializer.validated_data["school"])
         rule = serializer.save(created_by=self.request.user)
         _audit(
             "COMMISSION_RULE_CREATED",
@@ -848,8 +924,9 @@ class CommissionRuleViewSet(viewsets.ModelViewSet):
         )
 
     def perform_update(self, serializer):
-        if not _is_boss(self.request.user):
-            raise PermissionDenied("Only Boss may modify commission rules.")
+        if not _can_manage_commission(self.request.user):
+            raise PermissionDenied("Only Boss, or an Admin the Boss has allowed, may change commission rules.")
+        _check_school_scope(self.request.user, serializer.instance.school)
         rule = serializer.save()
         _audit(
             "COMMISSION_RULE_UPDATED",
@@ -859,19 +936,24 @@ class CommissionRuleViewSet(viewsets.ModelViewSet):
         )
 
     def perform_destroy(self, instance):
-        if not _is_boss(self.request.user):
-            raise PermissionDenied("Only Boss may deactivate commission rules.")
+        if not _can_manage_commission(self.request.user):
+            raise PermissionDenied("Only Boss, or an Admin the Boss has allowed, may switch off commission rules.")
+        _check_school_scope(self.request.user, instance.school)
         instance.active = False
         instance.save(update_fields=["active", "updated_at"])
         _audit("COMMISSION_RULE_DEACTIVATED", actor=self.request.user, school=instance.school, details={"rule_id": str(instance.id)})
 
     @action(detail=False, methods=["post"], url_path="backfill")
     def backfill(self, request):
-        if not _is_boss(request.user):
-            raise PermissionDenied("Only Boss may run commission backfill.")
+        if not _can_manage_commission(request.user):
+            raise PermissionDenied("Only Boss, or an Admin the Boss has allowed, may run commission backfill.")
         school_id = request.data.get("school")
         if not school_id:
             return Response({"school": ["School is required."]}, status=status.HTTP_400_BAD_REQUEST)
+        school = School.objects.filter(pk=school_id).first()
+        if not school:
+            return Response({"school": ["School not found."]}, status=status.HTTP_404_NOT_FOUND)
+        _check_school_scope(request.user, school)
         d_from, d_to, _ = resolve_date_range(None, request.data.get("date_from"), request.data.get("date_to"))
         preview = bool(request.data.get("preview", True))
         if preview:
@@ -880,10 +962,41 @@ class CommissionRuleViewSet(viewsets.ModelViewSet):
         _audit(
             "COMMISSION_BACKFILL_APPLIED",
             actor=request.user,
-            school_id=school_id,
+            school=school,
             details={"date_from": d_from.isoformat(), "date_to": d_to.isoformat(), **res},
         )
         return Response({"preview": False, **res})
+
+
+class _Overpaid(Exception):
+    def __init__(self, pending):
+        super().__init__("overpaid")
+        self.pending = pending
+
+
+def _allocate_settlement(settlement: SchoolSettlement, school: School) -> None:
+    """Mark the oldest unpaid commission entries as covered by this payment (FIFO)."""
+    remaining = settlement.amount_paise
+    entries = (
+        SchoolCommissionLedger.objects.select_for_update()
+        .filter(school=school, status=SchoolCommissionLedger.Status.ELIGIBLE, commission_paise__gt=0)
+        .order_by("transaction_date", "created_at")
+    )
+    for entry in entries:
+        if remaining <= 0:
+            break
+        already = entry.allocations.filter(
+            settlement__status=SchoolSettlement.Status.COMPLETED
+        ).aggregate(s=Sum("allocated_paise"))["s"] or 0
+        unallocated = entry.commission_paise - already
+        if unallocated <= 0:
+            continue
+        take = min(remaining, unallocated)
+        SchoolSettlementAllocation.objects.create(settlement=settlement, ledger_entry=entry, allocated_paise=take)
+        remaining -= take
+        if take == unallocated:
+            entry.status = SchoolCommissionLedger.Status.SETTLED
+            entry.save(update_fields=["status"])
 
 
 class SettlementViewSet(viewsets.ModelViewSet):
@@ -898,7 +1011,7 @@ class SettlementViewSet(viewsets.ModelViewSet):
         if _is_boss(user):
             pass
         elif user.role == User.Role.ADMIN and user.city_id:
-            qs = qs.filter(school__city_id=user.city_id)
+            qs = _scope_to_admin(user, qs)
         elif user.role == User.Role.SCHOOL_PARTNER:
             if user.branch_id or user.must_change_password:
                 return qs.none()
@@ -915,28 +1028,34 @@ class SettlementViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=["get"], url_path="summary")
     def summary(self, request):
+        """Per-school sales, commission earned, paid and outstanding (Boss: all; Admin: assigned)."""
+        from .analytics import school_sales_totals
+
         user = request.user
         _require_boss_or_admin(user)
         schools = School.objects.select_related("city").filter(active=True).order_by("name")
         if not _is_boss(user):
             schools = schools.filter(city_id=user.city_id)
+            if getattr(user, "school_id", None):
+                schools = schools.filter(pk=user.school_id)
+        if request.query_params.get("city"):
+            schools = schools.filter(city_id=request.query_params["city"])
+        if request.query_params.get("school"):
+            schools = schools.filter(pk=request.query_params["school"])
 
         rows = []
         for s in schools:
             bal = get_school_commission_balances(s.id)
-            sales = (
-                Order.objects.filter(
-                    school_id=s.id,
-                    status=Order.Status.DELIVERED,
-                    payment_status=Order.PaymentStatus.PAID,
-                ).aggregate(t=Sum("subtotal"))["t"]
-                or Decimal("0")
-            )
-            sales_paise = int((sales * Decimal(100)).quantize(Decimal("1")))
+            sales = school_sales_totals(s.id)
+            configured = SchoolCommissionRule.objects.filter(school_id=s.id, active=True).exists()
             pending = bal["pending_commission_paise"]
-            if bal["lifetime_earned_paise"] == 0 and bal["lifetime_paid_paise"] == 0:
+            if not configured and bal["lifetime_earned_paise"] == 0 and bal["lifetime_paid_paise"] == 0:
+                st = "NOT_CONFIGURED"
+            elif bal["lifetime_earned_paise"] == 0 and bal["lifetime_paid_paise"] == 0:
                 st = "NO_COMMISSION"
-            elif pending <= 0:
+            elif pending < 0:
+                st = "OVERPAID"
+            elif pending == 0:
                 st = "SETTLED"
             elif bal["lifetime_paid_paise"] > 0:
                 st = "PARTIAL"
@@ -947,23 +1066,33 @@ class SettlementViewSet(viewsets.ModelViewSet):
                 "school_name": s.name,
                 "school_code": s.code,
                 "city_name": s.city.name if s.city else "",
-                "total_sales_paise": sales_paise,
+                "total_orders": sales["orders"],
+                "total_units": sales["units"],
+                "total_sales_paise": sales["net_sales_paise"],
                 "commission_earned_paise": bal["lifetime_earned_paise"],
                 "commission_paid_paise": bal["lifetime_paid_paise"],
                 "pending_commission_paise": pending,
                 "last_settlement_date": bal["last_settlement_date"],
                 "settlement_status": st,
+                "commission_configured": configured,
             })
-        return Response({"results": rows})
+        return Response({
+            "results": rows,
+            "permissions": {
+                "can_manage_commission": _can_manage_commission(user),
+                "can_record_settlements": _can_record_settlements(user),
+            },
+        })
 
     def create(self, request, *args, **kwargs):
-        if not _is_boss(request.user):
-            raise PermissionDenied("Only Boss may record settlements.")
+        if not _can_record_settlements(request.user):
+            raise PermissionDenied("Only Boss, or an Admin the Boss has allowed, may record settlements.")
 
         school_id = request.data.get("school")
         school = School.objects.filter(pk=school_id).first() if school_id else None
         if not school:
             return Response({"school": ["School is required."]}, status=status.HTTP_400_BAD_REQUEST)
+        _check_school_scope(request.user, school)
 
         try:
             amount_paise = int(request.data.get("amount_paise") or 0)
@@ -972,87 +1101,102 @@ class SettlementViewSet(viewsets.ModelViewSet):
         if amount_paise <= 0:
             return Response({"amount_paise": ["Settlement amount must be greater than zero."]}, status=status.HTTP_400_BAD_REQUEST)
 
-        idem_key = (request.data.get("idempotency_key") or "").strip() or None
-        if idem_key:
-            existing = SchoolSettlement.objects.filter(idempotency_key=idem_key).first()
-            if existing:
-                return Response(SettlementSerializer(existing).data, status=status.HTTP_200_OK)
-
-        allow_overpay = bool(request.data.get("allow_overpay_adjustment", False))
-        period_from = date.fromisoformat(str(request.data.get("period_from") or timezone.localdate().isoformat()))
-        period_to = date.fromisoformat(str(request.data.get("period_to") or timezone.localdate().isoformat()))
-        payment_date = date.fromisoformat(str(request.data.get("payment_date") or timezone.localdate().isoformat()))
         payment_method = request.data.get("payment_method") or SchoolSettlement.PaymentMethod.BANK_TRANSFER
-        tx_ref = str(request.data.get("transaction_reference") or "").strip()
+        if payment_method not in SchoolSettlement.PaymentMethod.values:
+            return Response({"payment_method": ["Choose a valid payment method."]}, status=status.HTTP_400_BAD_REQUEST)
         stl_status = request.data.get("status") or SchoolSettlement.Status.COMPLETED
+        if stl_status not in (SchoolSettlement.Status.COMPLETED, SchoolSettlement.Status.PENDING):
+            return Response({"status": ["A new settlement is COMPLETED or PENDING."]}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            today = timezone.localdate().isoformat()
+            period_from = date.fromisoformat(str(request.data.get("period_from") or today))
+            period_to = date.fromisoformat(str(request.data.get("period_to") or today))
+            payment_date = date.fromisoformat(str(request.data.get("payment_date") or today))
+        except ValueError:
+            return Response({"detail": "Dates must be YYYY-MM-DD."}, status=status.HTTP_400_BAD_REQUEST)
+        if period_from > period_to:
+            return Response({"period_to": ["Period end must be on or after the start."]}, status=status.HTTP_400_BAD_REQUEST)
+
+        idem_key = (request.data.get("idempotency_key") or "").strip() or None
+        allow_overpay = bool(request.data.get("allow_overpay_adjustment", False)) and _is_boss(request.user)
+        tx_ref = str(request.data.get("transaction_reference") or "").strip()[:120]
         notes = str(request.data.get("notes") or "").strip()
 
-        with transaction.atomic():
-            # Lock school row to serialize concurrent settlement creation for the same school
-            School.objects.select_for_update().get(pk=school.pk)
-            bal = get_school_commission_balances(school.id)
-            pending = bal["pending_commission_paise"]
-            if stl_status == SchoolSettlement.Status.COMPLETED and not allow_overpay and amount_paise > pending:
-                return Response(
-                    {"amount_paise": [f"Settlement exceeds pending commission balance ({format_inr_paise(pending)})."]},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
+        def existing_for_key():
+            found = SchoolSettlement.objects.filter(idempotency_key=idem_key).first() if idem_key else None
+            if found and found.school_id != school.id:
+                raise ValidationError({"idempotency_key": "This key was already used for another school."})
+            return found
 
-            settlement = SchoolSettlement.objects.create(
-                settlement_number=SchoolSettlement.next_number(),
-                school=school,
-                period_from=period_from,
-                period_to=period_to,
-                amount_paise=amount_paise,
-                payment_method=payment_method,
-                transaction_reference=tx_ref,
-                payment_date=payment_date,
-                status=stl_status,
-                is_partial=(stl_status == SchoolSettlement.Status.COMPLETED and amount_paise < pending),
-                notes=notes,
-                idempotency_key=idem_key,
-                created_by=request.user,
-            )
+        found = existing_for_key()
+        if found:
+            return Response(SettlementSerializer(found).data, status=status.HTTP_200_OK)
 
-            if stl_status == SchoolSettlement.Status.COMPLETED:
-                remaining = amount_paise
-                eligible_entries = (
-                    SchoolCommissionLedger.objects.select_for_update()
-                    .filter(school=school, status=SchoolCommissionLedger.Status.ELIGIBLE, commission_paise__gt=0)
-                    .order_by("transaction_date", "created_at")
-                )
-                for entry in eligible_entries:
-                    if remaining <= 0:
-                        break
-                    already_alloc = entry.allocations.aggregate(s=Sum("allocated_paise"))["s"] or 0
-                    unallocated = entry.commission_paise - already_alloc
-                    if unallocated <= 0:
-                        continue
-                    take = min(remaining, unallocated)
-                    SchoolSettlementAllocation.objects.create(
-                        settlement=settlement,
-                        ledger_entry=entry,
-                        allocated_paise=take,
+        for attempt in range(3):
+            try:
+                with transaction.atomic():
+                    # One settlement per school at a time: the school row lock queues
+                    # a second request until the first has committed (PostgreSQL).
+                    School.objects.select_for_update().get(pk=school.pk)
+                    found = existing_for_key()
+                    if found:
+                        return Response(SettlementSerializer(found).data, status=status.HTTP_200_OK)
+                    pending_before = get_school_commission_balances(school.id)["pending_commission_paise"]
+                    if stl_status == SchoolSettlement.Status.COMPLETED and not allow_overpay and amount_paise > pending_before:
+                        return Response(
+                            {"amount_paise": [f"Settlement exceeds pending commission balance ({format_inr_paise(pending_before)})."]},
+                            status=status.HTTP_400_BAD_REQUEST,
+                        )
+                    settlement = SchoolSettlement.objects.create(
+                        settlement_number=SchoolSettlement.next_number(),
+                        school=school,
+                        period_from=period_from,
+                        period_to=period_to,
+                        amount_paise=amount_paise,
+                        payment_method=payment_method,
+                        transaction_reference=tx_ref,
+                        payment_date=payment_date,
+                        status=stl_status,
+                        is_partial=(stl_status == SchoolSettlement.Status.COMPLETED and amount_paise < pending_before),
+                        notes=notes,
+                        idempotency_key=idem_key,
+                        created_by=request.user,
                     )
-                    remaining -= take
-                    if take == unallocated:
-                        entry.status = SchoolCommissionLedger.Status.SETTLED
-                        entry.save(update_fields=["status"])
-
-            _audit(
-                "SETTLEMENT_RECORDED",
-                actor=request.user,
-                school=school,
-                details={"settlement_number": settlement.settlement_number, "amount_paise": amount_paise, "status": stl_status},
-            )
-
-        return Response(SettlementSerializer(settlement).data, status=status.HTTP_201_CREATED)
+                    if stl_status == SchoolSettlement.Status.COMPLETED:
+                        # Re-check after writing: on a database without row locks two
+                        # requests could both have read the old balance. Never overpay.
+                        after = get_school_commission_balances(school.id)["pending_commission_paise"]
+                        if after < 0 and not allow_overpay:
+                            raise _Overpaid(pending_before)
+                        _allocate_settlement(settlement, school)
+                    _audit(
+                        "SETTLEMENT_RECORDED",
+                        actor=request.user,
+                        school=school,
+                        details={"settlement_number": settlement.settlement_number, "amount_paise": amount_paise, "status": stl_status},
+                    )
+                return Response(SettlementSerializer(settlement).data, status=status.HTTP_201_CREATED)
+            except _Overpaid as exc:
+                return Response(
+                    {"amount_paise": [f"Settlement exceeds pending commission balance ({format_inr_paise(exc.pending)})."]},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            except IntegrityError:
+                found = existing_for_key()
+                if found:
+                    return Response(SettlementSerializer(found).data, status=status.HTTP_200_OK)
+                if attempt == 2:
+                    raise
+                # Two settlements took the same number at once: try the next number.
+                continue
 
     @action(detail=True, methods=["post"], url_path="reverse")
     def reverse(self, request, pk=None):
         if not _is_boss(request.user):
             raise PermissionDenied("Only Boss may reverse a settlement.")
         original = self.get_object()
+        if original.status != SchoolSettlement.Status.COMPLETED:
+            return Response({"detail": "Only a completed settlement can be reversed."}, status=status.HTTP_400_BAD_REQUEST)
         if original.status == SchoolSettlement.Status.REVERSED or original.amount_paise <= 0:
             return Response({"detail": "This settlement is already reversed."}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -1090,3 +1234,126 @@ class SettlementViewSet(viewsets.ModelViewSet):
                 details={"original": original.settlement_number, "reversal": reversal.settlement_number},
             )
         return Response(SettlementSerializer(reversal).data, status=status.HTTP_201_CREATED)
+
+
+# --------------------------------------------------------------------------- #
+# Boss-granted Admin powers, refunds
+# --------------------------------------------------------------------------- #
+
+class PartnerAdminGrantView(APIView):
+    """Boss: see every Admin and switch their commission / settlement powers on or off."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def _rows(self):
+        grants = {g.admin_id: g for g in PartnerAdminGrant.objects.all()}
+        out = []
+        for a in User.objects.filter(role=User.Role.ADMIN).select_related("city", "school").order_by("username"):
+            g = grants.get(a.id)
+            out.append({
+                "admin_id": str(a.id),
+                "username": a.username,
+                "name": a.get_full_name() or a.username,
+                "city_name": a.city.name if a.city_id else "",
+                "school_name": a.school.name if a.school_id else "",
+                "is_active": a.is_active,
+                "can_manage_commission": bool(g and g.can_manage_commission),
+                "can_record_settlements": bool(g and g.can_record_settlements),
+            })
+        return out
+
+    def get(self, request):
+        if not _is_boss(request.user):
+            raise PermissionDenied("Only Boss can see Admin permissions.")
+        return Response({"results": self._rows()})
+
+    def post(self, request):
+        if not _is_boss(request.user):
+            raise PermissionDenied("Only Boss can change Admin permissions.")
+        admin = User.objects.filter(pk=request.data.get("admin_id"), role=User.Role.ADMIN).first()
+        if not admin:
+            return Response({"admin_id": ["Choose an Admin."]}, status=status.HTTP_400_BAD_REQUEST)
+        grant, _ = PartnerAdminGrant.objects.get_or_create(admin=admin)
+        for field in ("can_manage_commission", "can_record_settlements"):
+            if field in request.data:
+                setattr(grant, field, bool(request.data[field]))
+        grant.granted_by = request.user
+        grant.save()
+        _audit(
+            "PARTNER_ADMIN_GRANT_CHANGED",
+            actor=request.user,
+            target_user=admin,
+            details={
+                "can_manage_commission": grant.can_manage_commission,
+                "can_record_settlements": grant.can_record_settlements,
+            },
+        )
+        return Response({"results": self._rows()})
+
+
+class OrderRefundView(APIView):
+    """
+    Record money returned to a family (partial refund, or units returned).
+    The school's commission is adjusted automatically. Boss, or an Admin
+    allowed to record settlements, for orders of their assigned schools.
+    """
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        from orders.models import OrderItem, OrderRefund
+        from orders.refunds import RefundError, record_refund
+
+        if not _can_record_settlements(request.user):
+            raise PermissionDenied("Only Boss, or an Admin the Boss has allowed, may record refunds.")
+        order = None
+        order_number = str(request.data.get("order_number") or "").strip()
+        if order_number:
+            order = Order.objects.select_related("school").filter(order_number__iexact=order_number).first()
+        elif request.data.get("order"):
+            try:
+                order = Order.objects.select_related("school").filter(pk=request.data.get("order")).first()
+            except (ValueError, DjangoValidationError):
+                order = None
+        if not order or not order.school_id:
+            return Response({"order": ["Order not found."]}, status=status.HTTP_404_NOT_FOUND)
+        _check_school_scope(request.user, order.school)
+        item = None
+        if request.data.get("order_item"):
+            item = OrderItem.objects.filter(pk=request.data["order_item"], order=order).first()
+            if not item:
+                return Response({"order_item": ["That item is not part of this order."]}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            refund, created = record_refund(
+                order,
+                amount_paise=int(request.data.get("amount_paise") or 0),
+                quantity=int(request.data.get("quantity") or 0),
+                order_item=item,
+                reason=str(request.data.get("reason") or ""),
+                idempotency_key=(str(request.data.get("idempotency_key") or "").strip() or None),
+                user=request.user,
+            )
+        except (TypeError, ValueError) as exc:
+            return Response({"detail": str(exc) or "Enter whole numbers."}, status=status.HTTP_400_BAD_REQUEST)
+        except RefundError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        if created:
+            _audit(
+                "ORDER_REFUND_RECORDED",
+                actor=request.user,
+                school=order.school,
+                details={"order": order.order_number, "amount_paise": refund.amount_paise, "quantity": refund.quantity},
+            )
+        return Response(
+            {
+                "id": str(refund.id),
+                "order": str(order.id),
+                "order_item": str(refund.order_item_id) if refund.order_item_id else None,
+                "amount_paise": refund.amount_paise,
+                "quantity": refund.quantity,
+                "reason": refund.reason,
+                "source": refund.source,
+                "created": created,
+            },
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )

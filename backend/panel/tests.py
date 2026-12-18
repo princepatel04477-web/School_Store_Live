@@ -8,7 +8,7 @@ Each test maps to one of the eight panel requirements:
   4  Excel export runs as a background job and is never built in the request
   5  student management: view / add / edit / bulk import / approve
   6  teacher accounts: create + deactivate
-  7  commission reads `School.commission_rate` and says "not set" when empty
+  7  commission reads the partner ledger and says "not set" when there is no arrangement
   8  no COUNT(*) over large filtered sets: cursor pagination + rollup counts
 """
 
@@ -263,62 +263,74 @@ class DashboardTests(PanelTestBase):
 
 
 class CommissionTests(PanelTestBase):
-    @requires_postgres
-    def test_commission_uses_the_rate_stored_on_the_school(self):
-        self.school.commission_rate = Decimal("12.5")
-        self.school.save(update_fields=["commission_rate"])
-        self.make_order(quantity=2, days_ago=0)  # 2 x 50.00 = 100.00
-        self.rollup()
+    """The panel shows the partner ledger's commission, never `School.commission_rate`."""
 
+    def add_rule(self, rate="12.50"):
+        from partners.models import SchoolCommissionRule
+
+        return SchoolCommissionRule.objects.create(
+            school=self.school,
+            method=SchoolCommissionRule.Method.PERCENTAGE,
+            default_rate_percent=Decimal(rate),
+            effective_from=timezone.localdate() - timedelta(days=60),
+        )
+
+    def delivered_order(self):
+        from partners.commission import sync_order_commission
+
+        order = self.make_order(quantity=2, days_ago=0, status=Order.Status.DELIVERED)  # 2 x 50.00
+        sync_order_commission(order.id)
+        return order
+
+    def commission(self, path="/api/panel/commission/"):
         today = timezone.localdate()
         payload = login(self.admin).get(
-            "/api/panel/commission/",
-            {"date_from": today.isoformat(), "date_to": today.isoformat()},
+            path, {"date_from": (today - timedelta(days=7)).isoformat(), "date_to": today.isoformat()}
         ).json()
-        self.assertEqual(Decimal(payload["gross_sales"]), Decimal("100.00"))
-        commission = payload["commission"]
+        return payload["commission"]
+
+    def test_commission_comes_from_the_partner_ledger(self):
+        from partners.models import SchoolCommissionLedger
+
+        self.add_rule("12.50")
+        order = self.delivered_order()
+        ledger_total = sum(SchoolCommissionLedger.objects.filter(order=order).values_list("commission_paise", flat=True))
+        self.assertEqual(ledger_total, 1250)
+
+        commission = self.commission()
         self.assertTrue(commission["rate_set"])
-        self.assertEqual(Decimal(commission["rate"]), Decimal("12.5"))
+        self.assertEqual(commission["basis"], "partner_ledger")
+        self.assertEqual(commission["rate_display"], "12.5%")
         self.assertEqual(Decimal(commission["commission_amount"]), Decimal("12.50"))
+        self.assertEqual(Decimal(commission["pending_amount"]), Decimal("12.50"))
+        # The dashboard card shows the same figure.
+        self.assertEqual(Decimal(self.commission("/api/panel/dashboard/")["commission_amount"]), Decimal("12.50"))
 
-    @requires_postgres
-    def test_commission_reports_not_set_when_the_rate_is_empty(self):
-        self.school.commission_rate = None
+    def test_old_school_rate_is_ignored(self):
+        self.add_rule("10.00")
+        self.delivered_order()
+        for old_rate in ("5.00", "40.00", None):
+            self.school.commission_rate = Decimal(old_rate) if old_rate else None
+            self.school.save(update_fields=["commission_rate"])
+            self.assertEqual(Decimal(self.commission()["commission_amount"]), Decimal("10.00"))
+
+    def test_undelivered_orders_earn_nothing(self):
+        self.add_rule("10.00")
+        self.make_order(quantity=2, days_ago=0, status=Order.Status.CONFIRMED)
+        commission = self.commission()
+        self.assertTrue(commission["rate_set"])
+        self.assertEqual(Decimal(commission["commission_amount"]), Decimal("0.00"))
+
+    def test_commission_reports_not_set_without_an_arrangement(self):
+        self.school.commission_rate = Decimal("12.5")  # the old field no longer counts
         self.school.save(update_fields=["commission_rate"])
-        self.make_order(quantity=2, days_ago=0)
-        self.rollup()
-
-        today = timezone.localdate()
-        payload = login(self.admin).get(
-            "/api/panel/commission/",
-            {"date_from": today.isoformat(), "date_to": today.isoformat()},
-        ).json()
-        commission = payload["commission"]
+        self.make_order(quantity=2, days_ago=0, status=Order.Status.DELIVERED)
+        commission = self.commission()
         self.assertFalse(commission["rate_set"])
         self.assertIsNone(commission["rate"])
         self.assertIsNone(commission["commission_amount"])
         self.assertEqual(commission["rate_display"], "Not set")
         self.assertIn("not set", (commission["note"] or "").lower())
-        # Gross sales are still reported, only the commission is unknown.
-        self.assertEqual(Decimal(payload["gross_sales"]), Decimal("100.00"))
-
-    @requires_postgres
-    def test_rate_is_never_hard_coded(self):
-        """Two different rates produce two different amounts."""
-        self.make_order(quantity=2, days_ago=0)
-        self.rollup()
-        today = timezone.localdate()
-        client = login(self.admin)
-        amounts = []
-        for rate in ("5.00", "20.00"):
-            self.school.commission_rate = Decimal(rate)
-            self.school.save(update_fields=["commission_rate"])
-            payload = client.get(
-                "/api/panel/commission/",
-                {"date_from": today.isoformat(), "date_to": today.isoformat()},
-            ).json()
-            amounts.append(Decimal(payload["commission"]["commission_amount"]))
-        self.assertEqual(amounts, [Decimal("5.00"), Decimal("20.00")])
 
 
 # --------------------------------------------------------------------------- #
