@@ -2,8 +2,8 @@ import { Preferences } from '@capacitor/preferences';
 import { isNativeApp } from './native/nativePlatform';
 import { purgeSavedData } from './store/persist';
 
-export type Role='PARENT'|'TEACHER'|'SCHOOL_ADMIN'|'ADMIN'|'BOSS'|'RETAILER'|'ID_OFFICE';
-export type User={id:string;username:string;role:Role;city?:string|null;city_name?:string|null;city_state?:string|null;school?:{name:string}|string|null;school_name?:string|null;school_code?:string|null;branch?:string|null;branch_name?:string|null;all_schools_access?:boolean;issued_password?:string|null;phone?:string;email?:string;first_name?:string;last_name?:string;is_active?:boolean;created_at?:string};
+export type Role='PARENT'|'TEACHER'|'SCHOOL_ADMIN'|'SCHOOL_PARTNER'|'ADMIN'|'BOSS'|'RETAILER'|'ID_OFFICE';
+export type User={id:string;username:string;role:Role;city?:string|null;city_name?:string|null;city_state?:string|null;school?:{name:string}|string|null;school_name?:string|null;school_code?:string|null;branch?:string|null;branch_name?:string|null;all_schools_access?:boolean;issued_password?:string|null;must_change_password?:boolean;phone?:string;email?:string;first_name?:string;last_name?:string;is_active?:boolean;created_at?:string};
 export type CustomisationField = {
   key: string;
   label: string;
@@ -363,7 +363,7 @@ export type DashboardTotals={orders:number;units:number;gross_sales:Money;cost?:
 export type CategoryRow={category_id:string;category:string;orders:number;units:number;gross_sales:Money;share_pct:Money};
 export type TrendBucket='day'|'week'|'month';
 export type DailyPoint={date:string;bucket?:TrendBucket;orders:number;units:number;gross_sales:Money};
-export type Commission={rate_set:boolean;rate:string|null;rate_display:string;basis:string;gross_sales:Money;commission_amount:Money|null;currency:string;note:string|null};
+export type Commission={rate_set:boolean;rate:string|null;rate_display:string;basis:string;gross_sales:Money;commission_amount:Money|null;pending_amount?:Money|null;currency:string;note:string|null};
 export type Dashboard={school:PanelSchool&{commission_rate:string|null};date_from:string;date_to:string;days:number;totals:DashboardTotals;categories:CategoryRow[];daily:DailyPoint[];commission:Commission;pending_students:number;notes:string[]};
 export type PanelOrderItem={
   product:string;
@@ -707,7 +707,6 @@ export const bossPanel={
   updateCity:(id:string,body:Partial<{name:string;code:string;state:string;active:boolean}>)=>api<any>(`/cities/${id}/`,{method:'PATCH',body:JSON.stringify(body)}),
   createAdmin:(body:{username:string;password:string;city:string;email?:string;first_name?:string;last_name?:string;phone?:string})=>api<User>('/accounts/users/',{method:'POST',body:JSON.stringify({role:'ADMIN',...body})}),
   adminsList:()=>api<Page<User>>('/accounts/users/?role=ADMIN'),
-  updateSchoolCommission:(schoolId:string,commission_rate:string|null)=>api<CitySchool>(`/schools/${schoolId}/`,{method:'PATCH',body:JSON.stringify({commission_rate})}),
 };
 export const money=(v:Money|number|null|undefined)=>{
   if(v===null||v===undefined) return '-';
@@ -720,6 +719,15 @@ export const money2=(v:Money|number|null|undefined)=>{
   const n=typeof v==='number'?v:Number(v);
   if(Number.isNaN(n)) return String(v);
   return '₹'+n.toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+};
+/** Integer paise as Indian rupees: ₹1,23,456 or ₹74.99 (paise shown only when there are any). */
+export const inrPaise=(p:number|null|undefined)=>{
+  if(p===null||p===undefined||Number.isNaN(Number(p))) return '-';
+  const v=Math.round(Number(p));
+  const sign=v<0?'-':'';
+  const abs=Math.abs(v);
+  const whole=Math.floor(abs/100), rem=abs%100;
+  return `${sign}₹${whole.toLocaleString('en-IN')}${rem?'.'+String(rem).padStart(2,'0'):''}`;
 };
 export const num=(v:Money|number|null|undefined)=>v===null||v===undefined?'-':Number(v).toLocaleString('en-IN');
 
@@ -940,4 +948,245 @@ export const teacherAdmin = {
     }),
   toggleActive: (id: string, is_active: boolean) =>
     api<User>(`/auth/users/${id}/`, { method: 'PATCH', body: JSON.stringify({ is_active }) }),
+};
+
+export function confirmPasswordSetup(token: string, password: string) {
+  return api<{ detail: string; username: string }>('/auth/password-setup/confirm/', {
+    method: 'POST',
+    body: JSON.stringify({ token, password }),
+  });
+}
+
+export type PartnerAccountRow = {
+  id: string;
+  user: string;
+  username: string;
+  school: string;
+  school_name: string;
+  school_code: string;
+  city_id: string | null;
+  city_name: string;
+  contact_person: string;
+  designation: string;
+  mobile: string;
+  email: string;
+  is_active: boolean;
+  must_change_password: boolean;
+  last_login: string | null;
+  temp_password_expires_at: string | null;
+  created_at: string;
+};
+
+export type PartnerDashboardData = {
+  school: {
+    id: string;
+    name: string;
+    code: string;
+    city: string;
+    state: string;
+    logo_url: string;
+    academic_session: string;
+  };
+  period: { date_from: string; date_to: string; preset?: string };
+  kpis: {
+    total_uniforms_sold: number;
+    total_orders: number;
+    total_net_sales_paise: number;
+    period_gross_commission_paise: number;
+    period_refund_adjustments_paise: number;
+    period_net_commission_paise: number;
+    commission_earned_paise: number;
+    commission_paid_paise: number;
+    pending_commission_paise: number;
+    last_settlement_date: string | null;
+  };
+  active_commission_rule: {
+    id: string;
+    method: string;
+    method_label: string;
+    default_rate_percent: string;
+    fixed_amount_paise: number;
+    effective_from: string;
+    effective_to: string | null;
+  } | null;
+  last_updated: string;
+};
+
+export type PartnerCommissionRule = {
+  id: string;
+  school: string;
+  school_name: string;
+  school_code: string;
+  method: 'PERCENTAGE' | 'FIXED_PER_UNIT' | 'PRODUCT_SPECIFIC' | 'DEFAULT_WITH_OVERRIDES';
+  default_rate_percent: string;
+  fixed_amount_paise: number;
+  effective_from: string;
+  effective_to: string | null;
+  active: boolean;
+  notes: string;
+  items: Array<{
+    id: string;
+    category: string | null;
+    category_name: string | null;
+    product: string | null;
+    product_name: string | null;
+    override_type: 'PERCENTAGE' | 'FIXED_PER_UNIT' | 'EXCLUDED';
+    rate_percent: string;
+    fixed_amount_paise: number;
+  }>;
+};
+
+export type PartnerFinanceRow = {
+  school_id: string;
+  school_name: string;
+  school_code: string;
+  city_name: string;
+  total_orders: number;
+  total_units: number;
+  total_sales_paise: number;
+  commission_earned_paise: number;
+  commission_paid_paise: number;
+  pending_commission_paise: number;
+  last_settlement_date: string | null;
+  settlement_status: 'NOT_CONFIGURED' | 'NO_COMMISSION' | 'OVERPAID' | 'SETTLED' | 'PARTIAL' | 'PENDING';
+  commission_configured: boolean;
+};
+
+export type PartnerFinanceSummary = {
+  results: PartnerFinanceRow[];
+  permissions: { can_manage_commission: boolean; can_record_settlements: boolean };
+};
+
+export type PartnerAdminGrantRow = {
+  admin_id: string;
+  username: string;
+  name: string;
+  city_name: string;
+  school_name: string;
+  is_active: boolean;
+  can_manage_commission: boolean;
+  can_record_settlements: boolean;
+};
+
+export type PartnerSettlementRow = {
+  id: string;
+  settlement_number: string;
+  school: string;
+  school_name: string;
+  school_code: string;
+  period_from: string;
+  period_to: string;
+  amount_paise: number;
+  payment_method: 'BANK_TRANSFER' | 'UPI' | 'CHEQUE' | 'CASH' | 'OTHER';
+  transaction_reference: string;
+  payment_date: string;
+  status: 'PENDING' | 'COMPLETED' | 'FAILED' | 'REJECTED' | 'REVERSED';
+  is_partial: boolean;
+  notes: string;
+  created_at: string;
+};
+
+export const partnersApi = {
+  accounts: (p: Record<string, string> = {}) =>
+    api<Page<PartnerAccountRow>>(`/partners/accounts/?${new URLSearchParams({ page_size: '50', ...p })}`),
+  generateLoginId: (schoolId: string) =>
+    api<{ login_id: string; school_code: string }>(`/partners/accounts/generate-login-id/?school=${encodeURIComponent(schoolId)}`),
+  createAccount: (body: {
+    school: string;
+    contact_person: string;
+    designation?: string;
+    mobile?: string;
+    email?: string;
+    username?: string;
+    is_active?: boolean;
+  }) =>
+    api<PartnerAccountRow & { temporary_password: string; setup_token: string; credential_expires_at: string }>(
+      '/partners/accounts/',
+      { method: 'POST', body: JSON.stringify(body) }
+    ),
+  resetCredentials: (id: string) =>
+    api<{ id: string; username: string; school_name: string; temporary_password: string; setup_token: string; credential_expires_at: string }>(
+      `/partners/accounts/${id}/reset-credentials/`,
+      { method: 'POST' }
+    ),
+  toggleActive: (id: string, is_active?: boolean) =>
+    api<PartnerAccountRow>(`/partners/accounts/${id}/toggle-active/`, {
+      method: 'POST',
+      body: JSON.stringify(is_active === undefined ? {} : { is_active }),
+    }),
+  revokeSessions: (id: string) =>
+    api<{ detail: string }>(`/partners/accounts/${id}/revoke-sessions/`, { method: 'POST' }),
+  changePassword: (current_password: string, new_password: string) =>
+    api<{ detail: string; access: string; refresh: string; must_change_password: boolean }>(
+      '/partners/change-password/',
+      { method: 'POST', body: JSON.stringify({ current_password, new_password }) }
+    ),
+  dashboard: (p: Record<string, string> = {}) =>
+    api<PartnerDashboardData>(`/partners/dashboard/?${new URLSearchParams(p)}`),
+  analytics: (p: Record<string, string> = {}) =>
+    api<{
+      period: { date_from: string; date_to: string; preset: string };
+      trend: Array<{ date: string; units: number; sales_paise: number; commission_paise: number }>;
+      products: Array<{
+        product_id: string;
+        product_name: string;
+        image_url: string;
+        category: string;
+        quantity_sold: number;
+        returned_quantity: number;
+        net_quantity_sold: number;
+        net_sales_paise: number;
+        commission_paise: number;
+      }>;
+      best_sellers: Array<{ product_id: string; product_name: string; net_quantity_sold: number; net_sales_paise: number }>;
+      classes: Array<{ class_name: string; units_sold: number; orders: number; net_sales_paise: number; commission_paise: number }>;
+      returns: { cancelled_units: number; returned_units: number; refunded_amount_paise: number; commission_adjustments_paise: number };
+    }>(`/partners/analytics/?${new URLSearchParams(p)}`),
+  myCommission: (p: Record<string, string> = {}) =>
+    api<PartnerDashboardData & {
+      ledger: Array<{
+        id: string;
+        order_number: string;
+        product_name: string;
+        entry_type: string;
+        eligible_quantity: number;
+        eligible_amount_paise: number;
+        applied_rate_label: string;
+        commission_paise: number;
+        status: string;
+        transaction_date: string;
+      }>;
+      settlements: PartnerSettlementRow[];
+    }>(`/partners/my-commission/?${new URLSearchParams(p)}`),
+  profile: (p: Record<string, string> = {}) =>
+    api<{
+      school: { id: string; name: string; code: string; city: string; state: string; board: string; address: string; pincode: string; logo_url: string };
+      account: PartnerAccountRow | null;
+    }>(`/partners/profile/?${new URLSearchParams(p)}`),
+  downloadReport: (p: Record<string, string>, filename: string) =>
+    download(`/partners/reports/download/?${new URLSearchParams(p)}`, filename),
+  commissionRules: (p: Record<string, string> = {}) =>
+    api<Page<PartnerCommissionRule>>(`/partners/commission-rules/?${new URLSearchParams({ page_size: '50', ...p })}`),
+  createCommissionRule: (body: Record<string, unknown>) =>
+    api<PartnerCommissionRule>('/partners/commission-rules/', { method: 'POST', body: JSON.stringify(body) }),
+  backfillCommission: (body: { school: string; date_from: string; date_to: string; preview: boolean }) =>
+    api<{ preview: boolean; eligible_orders?: number; estimated_commission_paise?: number; entries_created?: number; commission_paise?: number }>(
+      '/partners/commission-rules/backfill/',
+      { method: 'POST', body: JSON.stringify(body) }
+    ),
+  updateCommissionRule: (id: string, body: Record<string, unknown>) =>
+    api<PartnerCommissionRule>(`/partners/commission-rules/${id}/`, { method: 'PATCH', body: JSON.stringify(body) }),
+  settlementSummary: (p: Record<string, string> = {}) =>
+    api<PartnerFinanceSummary>(`/partners/settlements/summary/?${new URLSearchParams(p)}`),
+  adminGrants: () => api<{ results: PartnerAdminGrantRow[] }>('/partners/admin-grants/'),
+  setAdminGrant: (body: { admin_id: string; can_manage_commission?: boolean; can_record_settlements?: boolean }) =>
+    api<{ results: PartnerAdminGrantRow[] }>('/partners/admin-grants/', { method: 'POST', body: JSON.stringify(body) }),
+  recordRefund: (body: { order_number: string; amount_paise: number; reason: string; idempotency_key: string }) =>
+    api<{ id: string; amount_paise: number; created: boolean }>('/partners/refunds/', { method: 'POST', body: JSON.stringify(body) }),
+  settlements: (p: Record<string, string> = {}) =>
+    api<Page<PartnerSettlementRow>>(`/partners/settlements/?${new URLSearchParams({ page_size: '50', ...p })}`),
+  createSettlement: (body: Record<string, unknown>) =>
+    api<PartnerSettlementRow>('/partners/settlements/', { method: 'POST', body: JSON.stringify(body) }),
+  reverseSettlement: (id: string, notes: string) =>
+    api<PartnerSettlementRow>(`/partners/settlements/${id}/reverse/`, { method: 'POST', body: JSON.stringify({ notes }) }),
 };

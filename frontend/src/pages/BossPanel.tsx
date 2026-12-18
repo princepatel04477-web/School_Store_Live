@@ -2,7 +2,7 @@ import { PaymentsToCheck } from '../components/PaymentsToCheck';
 import { useEffect, useMemo, useState } from 'react';
 import { X, Overview, BarChart as BarChartIcon, Users, SchoolBuilding, Eye, Ruler, ShoppingBag, ShieldCheck, Package } from '../components/ui/icons';
 import { PanelShell, type PanelNavItem } from '../components/admin/PanelShell';
-import { Link, Route, Routes, useNavigate } from 'react-router-dom';
+import { Link, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import { useIsFetching, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { bossPanel, cityAdmin, money, num, type CitySchool, type User } from '../api';
 import {
@@ -15,13 +15,18 @@ import { SizeAdviceAccuracyCard } from '../components/admin/SizeAdviceAccuracyCa
 import { RetailersManager } from '../components/admin/retail/RetailersManager';
 import { SchoolRequestsReview } from '../components/admin/retail/SchoolRequestsReview';
 import { TeacherControlView } from '../components/admin/TeacherControlView';
+import { SchoolPartnersManager } from '../components/admin/SchoolPartnersManager';
+import { BossCommissionSettingsView, BossSettlementManagementView } from '../components/admin/BossCommissionSettlementView';
+import { Receipt } from '../components/ui/icons';
 
 const NAV: PanelNavItem[] = [
   { to: '', label: 'Overview', icon: Overview, end: true },
   { to: 'analytics', label: 'Rankings', icon: BarChartIcon },
   { to: 'management', label: 'Staff & Cities', icon: Users },
   { to: 'teachers', label: 'Teachers & ID Access', icon: Users },
-  { to: 'schools', label: 'School Commissions', icon: SchoolBuilding },
+  { to: 'school-partners', label: 'School Partners', icon: SchoolBuilding },
+  { to: 'commission-settings', label: 'Commission Settings', icon: Receipt },
+  { to: 'settlements', label: 'Settlements', icon: Package },
   { to: 'payments', label: 'Payments to check', icon: ShoppingBag },
   { to: 'view-as', label: 'View As (Audit)', icon: Eye },
   { to: 'size-charts', label: 'Size Charts', icon: Ruler },
@@ -52,7 +57,11 @@ export default function BossPanel() {
         <Route path="analytics" element={<BossAnalyticsChartsView />} />
         <Route path="management" element={<BossStaffManagementView />} />
         <Route path="teachers" element={<TeacherControlView />} />
-        <Route path="schools" element={<BossSchoolsCommissionView />} />
+        <Route path="school-partners" element={<SchoolPartnersManager />} />
+        <Route path="commission-settings" element={<BossCommissionSettingsView />} />
+        <Route path="settlements" element={<BossSettlementManagementView />} />
+        {/* The old rate page is retired: commission comes from the partner ledger. */}
+        <Route path="schools" element={<Navigate to="/boss/commission-settings" replace />} />
         <Route path="payments" element={<BossPayments />} />
         <Route path="view-as" element={<BossViewAsView />} />
         <Route path="size-charts" element={<BossSizeChartsView />} />
@@ -773,154 +782,6 @@ function BossSizeChartsView() {
       <SizeAdviceAccuracyCard />
       <SizeChartImportCard key={scope} scope={scope} scopeName={scopeName} />
       <SizeChartManager key={`m-${scope}`} scope={scope} scopeName={scopeName} />
-    </div>
-  );
-}
-
-/* ------------------------------------------------------------------ *
- * 4. School Commissions Management (Requirement 8)
- * ------------------------------------------------------------------ */
-function BossSchoolsCommissionView() {
-  const [editingSchool, setEditingSchool] = useState<CitySchool | null>(null);
-
-  const { data: schoolsData, refetch } = useQuery({
-    queryKey: ['boss-schools-commission'],
-    queryFn: () => cityAdmin.schools(),
-  });
-  const schools = schoolsData?.results ?? [];
-
-  return (
-    <div>
-      <div className="page-head">
-        <div>
-          <div className="eyebrow">PARTNERSHIP TERMS</div>
-          <h1>School Commission Rates</h1>
-          <p className="muted">
-            Set and update commission rates for each partner school. Rate is dynamically applied to gross sales.
-          </p>
-        </div>
-      </div>
-
-      <div className="card">
-        <div className="card-head">
-          <h2>Commission Schedule</h2>
-          <span className="badge s-approved">{schools.length} Schools</span>
-        </div>
-        <div className="table-scroll">
-          <table className="data">
-            <thead>
-              <tr>
-                <th>School Name &amp; Code</th>
-                <th>City</th>
-                <th>Commission Rate</th>
-                <th>Status</th>
-                <th className="r">Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {schools.map((s) => (
-                <tr key={s.id}>
-                  <td>
-                    <b>{s.name}</b>
-                    <small className="gr mono">{s.code}</small>
-                  </td>
-                  <td>{s.city_name}</td>
-                  <td>
-                    {s.commission_rate ? (
-                      <span className="rate-badge">{s.commission_rate}%</span>
-                    ) : (
-                      <span className="rate-badge muted-badge">Not set</span>
-                    )}
-                  </td>
-                  <td>
-                    {s.active ? <span className="badge s-delivered">Active</span> : <span className="badge s-cancelled">Inactive</span>}
-                  </td>
-                  <td className="r actions">
-                    <button className="link-button" onClick={() => setEditingSchool(s)}>
-                      Set Commission →
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {editingSchool && (
-        <EditCommissionModal
-          school={editingSchool}
-          onClose={() => setEditingSchool(null)}
-          onSuccess={() => {
-            setEditingSchool(null);
-            refetch();
-          }}
-        />
-      )}
-    </div>
-  );
-}
-
-function EditCommissionModal({
-  school,
-  onClose,
-  onSuccess,
-}: {
-  school: CitySchool;
-  onClose: () => void;
-  onSuccess: () => void;
-}) {
-  const [rate, setRate] = useState<string>(school.commission_rate ?? '');
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  const mutation = useMutation({
-    mutationFn: () => bossPanel.updateSchoolCommission(school.id, rate.trim() ? rate.trim() : null),
-    onSuccess: () => onSuccess(),
-    onError: (err: any) => setErrorMsg(err.message || 'Failed to update commission rate.'),
-  });
-
-  return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <div className="card-head">
-          <h2>Update Commission Rate</h2>
-          <button className="icon-btn" onClick={onClose} aria-label="Close"><X width={18} height={18} /></button>
-        </div>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            mutation.mutate();
-          }}
-          className="form-card"
-          style={{ padding: '20px' }}
-        >
-          <p className="muted" style={{ margin: 0, fontSize: '13px' }}>
-            Setting contractual commission for <b>{school.name}</b> ({school.code}).
-          </p>
-
-          {errorMsg && <div className="error">{errorMsg}</div>}
-
-          <label>
-            <span>Commission Percentage (%):</span>
-            <input
-              type="number"
-              step="0.01"
-              min="0"
-              max="100"
-              value={rate}
-              onChange={(e) => setRate(e.target.value)}
-              placeholder="e.g. 5.50 (leave blank for Not Set)"
-            />
-          </label>
-
-          <div className="modal-actions" style={{ marginTop: '16px' }}>
-            <button type="button" className="secondary" onClick={onClose}>Cancel</button>
-            <button type="submit" className="primary" disabled={mutation.isPending}>
-              {mutation.isPending ? 'Saving…' : 'Save Rate'}
-            </button>
-          </div>
-        </form>
-      </div>
     </div>
   );
 }

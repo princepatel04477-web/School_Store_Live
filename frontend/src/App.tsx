@@ -41,6 +41,8 @@ const Login = lazy(() => import('./pages/Login'));
 const Parent = lazy(() => import('./pages/Parent'));
 const Teacher = lazy(() => import('./pages/Teacher'));
 const SchoolAdmin = lazy(() => import('./pages/SchoolAdmin'));
+const SchoolPartnerLogin = lazy(() => import('./pages/SchoolPartnerLogin'));
+const SchoolPartnerPortal = lazy(() => import('./pages/SchoolPartnerPortal'));
 const CityAdmin = lazy(() => import('./pages/CityAdmin'));
 const BossPanel = lazy(() => import('./pages/BossPanel'));
 const Retailer = lazy(() => import('./pages/Retailer'));
@@ -78,6 +80,8 @@ export const homeFor = (role?: string, cityId?: string | null) =>
     ? '/account'
     : role === 'TEACHER'
     ? '/teacher'
+    : role === 'SCHOOL_PARTNER'
+    ? '/school/dashboard'
     : role === 'ADMIN'
     ? (cityId ? '/city' : '/portal')
     : role === 'RETAILER'
@@ -285,6 +289,8 @@ export default function App() {
 
               {/* Protected Management / Portal Routes */}
               <Route path="/login" element={<Login />} />
+              <Route path="/school/login" element={<SchoolPartnerLogin />} />
+              <Route path="/school/dashboard/*" element={<Guard roles={['SCHOOL_PARTNER']}><SchoolPartnerPortal /></Guard>} />
               <Route path="/boss/*" element={<Guard roles={['BOSS']}><BossPanel /></Guard>} />
               <Route path="/city/*" element={<Guard roles={['ADMIN', 'BOSS']}><CityAdmin /></Guard>} />
               <Route path="/school/*" element={<Guard roles={['SCHOOL_ADMIN', 'ADMIN', 'BOSS']}><SchoolAdmin /></Guard>} />

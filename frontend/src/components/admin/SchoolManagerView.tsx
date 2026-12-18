@@ -37,7 +37,6 @@ export function SchoolManagerView() {
   const [homeDelivery, setHomeDelivery] = useState(true);
   const [schoolPickup, setSchoolPickup] = useState(true);
   const [active, setActive] = useState(true);
-  const [commissionRate, setCommissionRate] = useState('');
   const [address, setAddress] = useState('');
   // Classes this school has. None ticked: the shop shows every class.
   const [grades, setGrades] = useState<string[]>([]);
@@ -79,7 +78,6 @@ export function SchoolManagerView() {
     setHomeDelivery(true);
     setSchoolPickup(true);
     setActive(true);
-    setCommissionRate('');
     setAddress('');
     setGrades([]);
     setFormError('');
@@ -96,7 +94,6 @@ export function SchoolManagerView() {
     setHomeDelivery(sch.home_delivery_enabled);
     setSchoolPickup(sch.school_pickup_enabled);
     setActive(sch.active);
-    setCommissionRate(sch.commission_rate || '');
     setAddress(sch.address || '');
     setGrades(sch.grades ?? []);
     setFormError('');
@@ -118,7 +115,6 @@ export function SchoolManagerView() {
         school_pickup_enabled: schoolPickup,
         active,
         address: address.trim(),
-        commission_rate: commissionRate.trim() ? commissionRate.trim() : null,
         ...(serverHasClasses ? { grades: [...grades].sort((a, b) => CLASS_ORDER.indexOf(a) - CLASS_ORDER.indexOf(b)) } : {}),
       };
 
@@ -492,18 +488,6 @@ export function SchoolManagerView() {
                     value={address}
                     onChange={(e) => setAddress(e.target.value)}
                     placeholder="Campus address / street"
-                  />
-                </div>
-
-                <div className="portal-form-group">
-                  <label className="portal-form-label">Commission Rate (%)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    className="portal-form-input"
-                    value={commissionRate}
-                    onChange={(e) => setCommissionRate(e.target.value)}
-                    placeholder="e.g. 10.00"
                   />
                 </div>
 

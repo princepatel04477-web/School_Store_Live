@@ -6,6 +6,8 @@ import { SchoolManagerView } from '../components/admin/SchoolManagerView';
 import { CityAvailabilityView } from '../components/admin/CityAvailabilityView';
 import { CityPricingView } from '../components/admin/CityPricingView';
 import { TeacherControlView } from '../components/admin/TeacherControlView';
+import { SchoolPartnersManager } from '../components/admin/SchoolPartnersManager';
+import { BossCommissionSettingsView, BossSettlementManagementView } from '../components/admin/BossCommissionSettlementView';
 import '../components/admin/portal.css';
 
 export default function AdminPortal() {
@@ -102,6 +104,30 @@ export default function AdminPortal() {
             <Users width={17} height={17} />
             <span>Teachers & ID Access</span>
           </NavLink>
+
+          <NavLink
+            to="school-partners"
+            className={({ isActive }) => `portal-nav-tab ${isActive ? 'active' : ''}`}
+          >
+            <SchoolBuilding width={17} height={17} />
+            <span>School Partners</span>
+          </NavLink>
+
+          <NavLink
+            to="school-commission"
+            className={({ isActive }) => `portal-nav-tab ${isActive ? 'active' : ''}`}
+          >
+            <Receipt width={17} height={17} />
+            <span>School Commission</span>
+          </NavLink>
+
+          <NavLink
+            to="commission-rules"
+            className={({ isActive }) => `portal-nav-tab ${isActive ? 'active' : ''}`}
+          >
+            <Receipt width={17} height={17} />
+            <span>Commission Rules</span>
+          </NavLink>
         </div>
       </nav>
 
@@ -115,6 +141,9 @@ export default function AdminPortal() {
           <Route path="pricing" element={<CityPricingView />} />
           <Route path="prices" element={<CityPricingView />} />
           <Route path="teachers" element={<TeacherControlView />} />
+          <Route path="school-partners" element={<SchoolPartnersManager />} />
+          <Route path="school-commission" element={<BossSettlementManagementView />} />
+          <Route path="commission-rules" element={<BossCommissionSettingsView />} />
         </Routes>
       </main>
 
