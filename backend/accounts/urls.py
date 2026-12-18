@@ -7,6 +7,7 @@ from .views import (
     MeView,
     OTPLoginView,
     ParentRegistrationView,
+    PasswordSetupConfirmView,
     SendOTPView,
     UserViewSet,
 )
@@ -25,5 +26,6 @@ urlpatterns = [
     path("otp/send/", SendOTPView.as_view(), name="auth_otp_send"),
     path("otp/verify/", OTPLoginView.as_view(), name="auth_otp_verify"),
     path("register/", ParentRegistrationView.as_view(), name="auth_register"),
+    path("password-setup/confirm/", PasswordSetupConfirmView.as_view(), name="auth_password_setup_confirm"),
     path("", include(router.urls)),
 ]

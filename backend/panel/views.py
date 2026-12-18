@@ -158,7 +158,7 @@ class DashboardView(SchoolScopedMixin, APIView):
             ).data,
             "daily": DashboardDailySerializer(daily_trend(school, start, end), many=True).data,
             "commission": CommissionSectionSerializer(
-                commission_payload(school, totals["gross_sales"])
+                commission_payload(school, totals["gross_sales"], start, end)
             ).data,
             "pending_students": pending_student_count(school),
             "notes": [
@@ -172,9 +172,9 @@ class DashboardView(SchoolScopedMixin, APIView):
 
 class CommissionView(SchoolScopedMixin, APIView):
     """
-    Requirement 7: gross sales for the school plus the commission derived
-    from `School.commission_rate`. Reports "not set" when the rate is empty -
-    the rate is never hard-coded anywhere in the code base.
+    Gross sales for the school plus its commission for the period, read from
+    the partner commission ledger (the one official figure). Reports "not set"
+    when the school has no commission arrangement.
     """
 
     def get(self, request):
@@ -198,7 +198,7 @@ class CommissionView(SchoolScopedMixin, APIView):
                     "gross_sales": totals["gross_sales"],
                     "cost": totals["cost"],
                     "margin": totals["margin"],
-                    "commission": commission_payload(school, totals["gross_sales"]),
+                    "commission": commission_payload(school, totals["gross_sales"], start, end),
                 },
                 context={"request": request},
             ).data

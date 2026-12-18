@@ -77,6 +77,7 @@ def fixture():
                                                   ("Nursery", "", "APPROVED"), ("5", "A", "APPROVED"))):
         Student.objects.create(name=f"Parity Child {n}", gr_number=f"GR{tag}{n}", section=section, school=school,
                                city=city, class_name=klass, gender="MALE", approval_status=status)
+    commission_fixture(school, ten, users["parent"], tag, today)
     names = {str(u.id): f"<user:{k}>" for k, u in users.items()}
     for key, obj in (("school", school), ("plain", plain), ("ten", ten), ("closed", closed), ("far", far),
                      ("city", city), ("other_city", other_city)):
@@ -85,6 +86,31 @@ def fixture():
     names[tag] = "<tag>"
     return {"users": users, "school": school, "plain": plain, "ten": ten, "closed": closed, "far": far, "names": names,
             "city": city, "other_city": other_city}
+
+
+def commission_fixture(school, ten, parent, tag, today):
+    """The panel commission reads the partner ledger: rules, ledger rows across the ranges, one payment.
+    commission_rate stays set on the schools to show that it no longer counts."""
+    from orders.models import Order
+    from partners.models import SchoolCommissionLedger, SchoolCommissionRule, SchoolSettlement
+
+    start = today - dt.timedelta(days=400)
+    SchoolCommissionRule.objects.create(school=school, method="PERCENTAGE", default_rate_percent=Decimal("12.50"),
+                                        effective_from=start)
+    SchoolCommissionRule.objects.create(school=ten, method="FIXED_PER_UNIT", fixed_amount_paise=125050,
+                                        effective_from=start)
+    child = Student.objects.filter(school=school).first()
+    order = Order.objects.create(order_number=f"ORD-PAR-{tag}", idempotency_key=f"parity-{tag}", placed_by=parent,
+                                 placed_by_role="PARENT", payer=parent, student=child, school=school,
+                                 city=school.city, status="DELIVERED", payment_status="PAID",
+                                 subtotal=Decimal("100.00"), total=Decimal("100.00"))
+    for n, (days_ago, paise, kind) in enumerate(((0, 1250, "EARNED"), (3, 805, "EARNED"), (10, -300, "REFUND_REVERSAL"),
+                                                (40, 500, "EARNED"), (200, 999, "EARNED"))):
+        SchoolCommissionLedger.objects.create(school=school, order=order, entry_type=kind, commission_paise=paise,
+                                              idempotency_key=f"parity-{tag}-{n}",
+                                              transaction_date=today - dt.timedelta(days=days_ago))
+    SchoolSettlement.objects.create(settlement_number=f"STL-PAR-{tag}", school=school, period_from=start,
+                                    period_to=today, amount_paise=1000, payment_date=today - dt.timedelta(days=5))
 
 
 def norm(value, names):

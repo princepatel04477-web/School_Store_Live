@@ -14,7 +14,7 @@ from common.permissions import RoleScopedPermission
 from common.phone import normalize_in_mobile
 from common.scoping import ScopedQuerysetMixin
 from . import sms
-from .models import User
+from .models import PasswordSetupToken, User
 from .serializers import (
     CustomTokenObtainPairSerializer,
     ManagedUserWriteSerializer,
@@ -402,3 +402,36 @@ class UserViewSet(ScopedQuerysetMixin, viewsets.ModelViewSet):
             "username": target_user.username,
             "issued_password": new_pin,
         })
+
+
+class PasswordSetupConfirmView(APIView):
+    """Redeem a single-use invite or password-reset link and set a new password.
+
+    School partner logins get these links (partners.views issues them); the token is
+    stored hashed, expires, works once, and redeeming it signs out every old session.
+    """
+
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [LoginRateThrottle]
+
+    def post(self, request):
+        from django.contrib.auth.password_validation import validate_password
+        from django.core.exceptions import ValidationError as DjangoValidationError
+
+        raw_token = str(request.data.get("token") or "").strip()
+        new_password = str(request.data.get("password") or "")
+        if not raw_token or not new_password:
+            return Response({"detail": "Both token and new password are required."}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            validate_password(new_password)
+        except DjangoValidationError as exc:
+            return Response({"password": list(exc.messages)}, status=status.HTTP_400_BAD_REQUEST)
+
+        user = PasswordSetupToken.redeem(raw_token, new_password)
+        if user is None:
+            return Response({"detail": "This setup link is invalid or has expired."}, status=status.HTTP_400_BAD_REQUEST)
+        revoke_sessions(user.id)
+        return Response(
+            {"detail": "Password updated successfully. You can now sign in.", "username": user.username},
+            status=status.HTTP_200_OK,
+        )

@@ -95,6 +95,18 @@ def _restock(order_ids, user) -> None:
     StockMovement.objects.bulk_create(movements)
 
 
+def sync_commission_safely(order_id) -> None:
+    """Update the school commission ledger for one order; never raises."""
+    import logging
+
+    try:
+        from partners.commission import sync_order_commission
+
+        sync_order_commission(order_id)
+    except Exception:  # noqa: BLE001 - partners.sync_commissions catches up
+        logging.getLogger(__name__).exception("commission sync failed for order %s", order_id)
+
+
 def apply_provider_payment(
     order_or_id,
     payment_entity: dict = None,
@@ -299,6 +311,9 @@ def apply_provider_payment(
                     order.payment_status = Order.PaymentStatus.PENDING
                 order.save(update_fields=["payment_status", "updated_at"])
 
+        # Payment can land after delivery (or a COD order can be paid online):
+        # either way the commission ledger is re-checked once this commits.
+        transaction.on_commit(lambda oid=order.id: sync_commission_safely(oid))
         return attempt
 
 
@@ -377,6 +392,12 @@ def change_order_status(queryset, new_status, user, note="") -> list:
 
         if new_status == S.CANCELLED:
             _restock(ids, user)
+
+        # School commission follows the new status (earned on delivery when paid,
+        # reversed on return or cancellation). Run after commit so a commission
+        # problem can never block a delivery update; the periodic sync retries.
+        for order_id in ids:
+            transaction.on_commit(lambda oid=order_id: sync_commission_safely(oid))
 
         for o in allowed_orders:
             log_audit_event(

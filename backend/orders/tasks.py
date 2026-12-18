@@ -198,6 +198,13 @@ def reprocess_payment_events():
 
                 # Order matched! Process the event
                 payload = ev.payload or {}
+                if ev.event_type == "refund.processed":
+                    from .refunds import record_razorpay_refund
+
+                    record_razorpay_refund(payload if isinstance(payload, dict) else {})
+                    ev.state = PaymentEvent.State.PROCESSED
+                    ev.save(update_fields=["state"])
+                    continue
                 p_entity = (
                     payload.get("payload", {}).get("payment", {}).get("entity", {})
                     if isinstance(payload, dict)

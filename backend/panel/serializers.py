@@ -192,10 +192,10 @@ class DashboardDailySerializer(serializers.Serializer):
 
 class CommissionSectionSerializer(serializers.Serializer):
     """
-    Requirement 7: the rate comes from `School.commission_rate`.
+    The commission comes from the partner commission ledger.
 
     `rate_set` is false and `rate_display` reads "Not set" when the school
-    has no rate - no default percentage is ever substituted.
+    has no commission arrangement - no default percentage is ever substituted.
     """
 
     rate_set = serializers.BooleanField()
@@ -206,6 +206,9 @@ class CommissionSectionSerializer(serializers.Serializer):
     basis = serializers.CharField()
     gross_sales = serializers.DecimalField(max_digits=16, decimal_places=2)
     commission_amount = serializers.DecimalField(
+        max_digits=16, decimal_places=2, allow_null=True, required=False
+    )
+    pending_amount = serializers.DecimalField(
         max_digits=16, decimal_places=2, allow_null=True, required=False
     )
     currency = serializers.CharField()

@@ -320,39 +320,75 @@ def daily_trend(school: School, start: dt.date, end: dt.date) -> list[dict]:
     return [{**p, "bucket": bucket} for p in points]
 
 
-def commission_payload(school: School, gross_sales: Decimal) -> dict:
-    """
-    Requirement 7: the rate always comes from `School.commission_rate`.
+def _arrangement_label(rule) -> str:
+    """Short readable label for a partner commission rule."""
+    from partners.models import SchoolCommissionRule
 
-    Nothing is hard-coded - when the school has no rate the API says so
-    instead of inventing one.
+    Method = SchoolCommissionRule.Method
+    rate = f"{rule.default_rate_percent.normalize():f}%"
+    per_unit = f"Rs. {rule.fixed_amount_paise / 100:,.2f} per unit"
+    if rule.method == Method.PERCENTAGE:
+        return rate
+    if rule.method == Method.FIXED_PER_UNIT:
+        return per_unit
+    if rule.method == Method.PRODUCT_SPECIFIC:
+        return "Set per product"
+    return f"{rate}, with product rates"
+
+
+def commission_payload(school: School, gross_sales: Decimal, date_from=None, date_to=None) -> dict:
     """
-    rate = school.commission_rate
-    if rate is None:
+    The school's commission, read from the partner commission ledger.
+
+    The ledger (`partners.SchoolCommissionLedger`) is the one official figure:
+    it counts delivered, paid orders after refunds, returns and exchanges, the
+    same numbers the School Partner Portal and the settlement screens show.
+    `School.commission_rate` is no longer used for money.
+    """
+    from partners.commission import get_school_commission_balances, resolve_rule_for_date
+    from partners.models import SchoolCommissionLedger
+
+    currency = getattr(settings, "REPORTING_CURRENCY", "INR")
+    today = timezone.localdate()
+    rule = resolve_rule_for_date(school.id, date_to or today)
+    ledger = SchoolCommissionLedger.objects.filter(school_id=school.id)
+    if not rule and not ledger.exists():
         return {
             "rate_set": False,
             "rate": None,
             "rate_display": "Not set",
-            "basis": "gross_sales",
+            "basis": "partner_ledger",
             "gross_sales": gross_sales,
             "commission_amount": None,
-            "currency": getattr(settings, "REPORTING_CURRENCY", "INR"),
+            "pending_amount": None,
+            "currency": currency,
             "note": (
-                "Commission rate is not set for this school, so no commission "
-                "is shown. Set it on the school record to see the amount."
+                "Commission is not set for this school, so no commission is shown. "
+                "The Boss sets it in Commission settings."
             ),
         }
-    amount = (gross_sales * rate / Decimal("100")).quantize(Decimal("0.01"))
+
+    period = ledger
+    if date_from:
+        period = period.filter(transaction_date__gte=date_from)
+    if date_to:
+        period = period.filter(transaction_date__lte=date_to)
+    net_paise = period.aggregate(s=Sum("commission_paise"))["s"] or 0
+    pending_paise = get_school_commission_balances(school.id)["pending_commission_paise"]
+    percent_methods = ("PERCENTAGE", "DEFAULT_WITH_OVERRIDES")
     return {
         "rate_set": True,
-        "rate": rate,
-        # `:f` keeps 10.00 as "10" instead of Decimal.normalize()'s "1E+1".
-        "rate_display": f"{rate.normalize():f}%",
-        "basis": "gross_sales",
+        "rate": rule.default_rate_percent if rule and rule.method in percent_methods else None,
+        "rate_display": _arrangement_label(rule) if rule else "Earlier arrangement",
+        "basis": "partner_ledger",
         "gross_sales": gross_sales,
-        "commission_amount": amount,
-        "currency": getattr(settings, "REPORTING_CURRENCY", "INR"),
-        "note": None,
+        "commission_amount": (Decimal(net_paise) / 100).quantize(Decimal("0.01")),
+        "pending_amount": (Decimal(pending_paise) / 100).quantize(Decimal("0.01")),
+        "currency": currency,
+        "note": (
+            "Counts delivered, paid orders after refunds, returns and exchanges, "
+            "by the date the commission was recorded."
+        ),
     }
 
 
