@@ -99,6 +99,7 @@ INSTALLED_APPS = [
     "catalog",
     "inventory",
     "orders",
+    "partners",
     "analytics",
     "panel",
     "retail",

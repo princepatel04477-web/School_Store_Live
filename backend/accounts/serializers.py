@@ -348,6 +348,11 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
                 attrs[self.username_field] = user.username
 
         data = super().validate(attrs)
+        if self.user.role == User.Role.SCHOOL_PARTNER:
+            from rest_framework.exceptions import PermissionDenied
+            profile = getattr(self.user, "partner_profile", None)
+            if not profile or profile.is_temp_password_expired():
+                raise PermissionDenied("Contact your administrator to reset your partner login.")
         data["user"] = UserSerializer(self.user).data
         with_supabase_access(data, self.user, attrs.get("password") or "")
         return data

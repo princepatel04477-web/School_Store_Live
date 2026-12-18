@@ -1,3 +1,7 @@
+import secrets
+from datetime import timedelta
+from django.db import transaction
+from django.utils import timezone
 import base64
 import hashlib
 import os
@@ -25,6 +29,7 @@ class User(AbstractUser):
         ADMIN = "ADMIN", "Admin"
         SCHOOL_ADMIN = "SCHOOL_ADMIN", "School Admin"
         TEACHER = "TEACHER", "Teacher"
+        SCHOOL_PARTNER = "SCHOOL_PARTNER", "School Partner"
         PARENT = "PARENT", "Parent"
         RETAILER = "RETAILER", "Retailer"
         # Our own ID card desk: adds classes, makes teacher logins, receives ID card requests.
@@ -117,3 +122,89 @@ class User(AbstractUser):
 
     def __str__(self) -> str:
         return f"{self.username} ({self.role})"
+
+
+class PasswordSetupToken(models.Model):
+    """Short-lived, single-use hashed token for staff onboarding and password resets."""
+
+    class Purpose(models.TextChoices):
+        INVITE = "INVITE", "Invite"
+        RESET = "RESET", "Password Reset"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="password_setup_tokens",
+    )
+    token_hash = models.CharField(max_length=64, unique=True, db_index=True)
+    purpose = models.CharField(
+        max_length=16,
+        choices=Purpose.choices,
+        default=Purpose.INVITE,
+    )
+    created_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="issued_setup_tokens",
+    )
+    expires_at = models.DateTimeField(db_index=True)
+    used_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["user", "used_at"], name="idx_pw_setup_user_used"),
+        ]
+
+    @staticmethod
+    def hash_token(raw_token: str) -> str:
+        return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+    @classmethod
+    def issue_for_user(
+        cls,
+        user: User,
+        *,
+        created_by: User | None = None,
+        purpose: str = Purpose.INVITE,
+        ttl_hours: int = 24,
+    ) -> tuple["PasswordSetupToken", str]:
+        now = timezone.now()
+        with transaction.atomic():
+            cls.objects.filter(user=user, used_at__isnull=True).update(used_at=now)
+            raw_token = secrets.token_urlsafe(32)
+            token_obj = cls.objects.create(
+                user=user,
+                token_hash=cls.hash_token(raw_token),
+                purpose=purpose,
+                created_by=created_by,
+                expires_at=now + timedelta(hours=ttl_hours),
+            )
+        return token_obj, raw_token
+
+    @classmethod
+    def redeem(cls, raw_token: str, new_password: str) -> User | None:
+        if not raw_token:
+            return None
+        token_hash = cls.hash_token(raw_token.strip())
+        now = timezone.now()
+        with transaction.atomic():
+            token_obj = (
+                cls.objects.select_for_update()
+                .select_related("user")
+                .filter(token_hash=token_hash, used_at__isnull=True, expires_at__gt=now)
+                .first()
+            )
+            if token_obj is None or not token_obj.user.is_active:
+                return None
+            token_obj.used_at = now
+            token_obj.save(update_fields=["used_at"])
+            user = token_obj.user
+            user.set_password(new_password)
+            user.must_change_password = False
+            user.save(update_fields=["password", "must_change_password", "updated_at"])
+            return user
