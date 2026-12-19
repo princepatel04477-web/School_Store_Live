@@ -584,6 +584,51 @@ class IdOfficeStudentPhotoView(APIView):
 
     permission_classes = [IsIdOffice]
 
+    def post(self, request, pk=None):
+        """Fill a missing photo only on the current, open submission."""
+        from io import BytesIO
+        from PIL import Image, ImageOps
+        from django.core.files.base import ContentFile
+
+        request_id = serializers.UUIDField().run_validation(request.data.get("request_id"))
+        if request.data.get("consent") != "1":
+            raise ValidationError({"consent": "Confirm the parent's agreement first."})
+        photo = request.FILES.get("photo")
+        if not photo or photo.size > 5 * 1024 * 1024:
+            raise ValidationError({"photo": "Select a photo smaller than 5 MB."})
+        try:
+            with Image.open(photo, formats=["JPEG", "PNG", "WEBP"]) as source:
+                if source.width * source.height > 24000000:
+                    raise ValueError()
+                source.thumbnail((1600, 1600))
+                image = ImageOps.exif_transpose(source).convert("RGB")
+                output = BytesIO()
+                image.save(output, "JPEG", quality=88)
+        except (OSError, ValueError, Image.DecompressionBombError, SyntaxError):
+            raise ValidationError({"photo": "Choose a valid JPEG, PNG or WebP photo."})
+
+        with transaction.atomic():
+            batch = get_object_or_404(
+                IdCardRequest.objects.select_for_update(), pk=request_id,
+                status__in=[IdCardRequest.Status.NEW, IdCardRequest.Status.PRINTING],
+            )
+            row = get_object_or_404(IdCardRequestStudent, request=batch, student_id=pk)
+            student = get_object_or_404(
+                Student.objects.select_for_update(), pk=pk, active=True, school_id=batch.school_id,
+                id_card_sent_at__isnull=False,
+            )
+            if student.photo or row.details.get("has_photo"):
+                raise ValidationError({"photo": "A photo already exists. Refresh the request."})
+            if student.id_card_sent_at > batch.created_at or (batch.branch_id and batch.branch_id != student.branch_id):
+                raise ValidationError({"photo": "Open the latest card request for this student."})
+            student.photo.save("id-card.jpg", ContentFile(output.getvalue()), save=False)
+            student.photo_consent_by_id = request.user.id
+            student.photo_consent_at = timezone.now()
+            student.save(update_fields=["photo", "photo_consent_by", "photo_consent_at", "updated_at"])
+            row.details = {**row.details, "has_photo": True}
+            row.save(update_fields=["details"])
+        return Response({"has_photo": True})
+
     def get(self, request, pk=None):
         student = get_object_or_404(Student, pk=pk)
         if not IdCardRequestStudent.objects.filter(student=student).exists():
