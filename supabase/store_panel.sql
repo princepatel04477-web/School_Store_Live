@@ -146,6 +146,7 @@ DECLARE
   cats jsonb;
   daily jsonb;
   total numeric;
+  body jsonb;
 BEGIN
   IF gate IS NOT NULL THEN RETURN gate; END IF;
   SELECT * INTO sc FROM store_pay._panel_school(u, p_school);
@@ -192,7 +193,7 @@ BEGIN
     INTO daily
   FROM buckets k LEFT JOIN sums s ON s.b = k.b;
 
-  RETURN store_pay._ret(200, jsonb_build_object(
+  body := jsonb_build_object(
     'school', store_pay._school_brief(sc.school),
     'date_from', d.d_from::text, 'date_to', d.d_to::text, 'days', d.d_to - d.d_from + 1,
     'totals', t.body, 'categories', cats, 'daily', daily,
@@ -201,7 +202,12 @@ BEGIN
                          WHERE st.school_id = (sc.school).id AND st.approval_status = 'PENDING'),
     'notes', jsonb_build_array(
       'Totals come from the daily sales rollup, not from scanning orders.',
-      'Category orders do not add up to the total: an order with items in two categories is counted once in each.')));
+      'Category orders do not add up to the total: an order with items in two categories is counted once in each.'));
+  -- common.permissions.can_view_commissions: only the Boss and Admins see commission.
+  IF u.role NOT IN ('BOSS', 'ADMIN') THEN
+    body := (body - 'commission') || jsonb_build_object('school', (body -> 'school') - 'commission_rate');
+  END IF;
+  RETURN store_pay._ret(200, body);
 END $$;
 
 -- GET /api/panel/commission/
@@ -216,6 +222,10 @@ DECLARE
   body jsonb;
 BEGIN
   IF gate IS NOT NULL THEN RETURN gate; END IF;
+  -- CommissionAccess: only the Boss and Admins.
+  IF u.role NOT IN ('BOSS', 'ADMIN') THEN
+    RETURN store_pay._ret(403, jsonb_build_object('detail', 'You do not have permission to perform this action.'));
+  END IF;
   SELECT * INTO sc FROM store_pay._panel_school(u, p_school);
   IF sc.bad IS NOT NULL THEN RETURN sc.bad; END IF;
   SELECT * INTO d FROM store_pay._panel_range(p_from, p_to);
