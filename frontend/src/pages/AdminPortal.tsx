@@ -10,7 +10,7 @@ import '../components/admin/portal.css';
 
 export default function AdminPortal() {
   const { user, signOut } = useAuth();
-  const backPanelPath = user?.role === 'BOSS' ? '/boss' : user?.city_name ? '/city' : '/portal';
+  const backPanelPath = user?.role === 'BOSS' ? '/boss' : user?.city ? '/state' : '/portal';
 
   return (
     <div className="portal-root">
@@ -27,12 +27,12 @@ export default function AdminPortal() {
 
           <div className="portal-topbar-actions">
             <span className="portal-user-badge">
-              {user?.username} ({user?.role === 'BOSS' ? 'Boss' : user?.city_name || 'All India'})
+              {user?.username} ({user?.role === 'BOSS' ? 'Boss' : user?.city_state || 'All India'})
             </span>
 
             {backPanelPath !== '/portal' && (
               <Link to={backPanelPath} className="portal-btn portal-btn-secondary portal-btn-sm" style={{ textDecoration: 'none' }}>
-                Back to {user?.role === 'BOSS' ? 'Executive Panel' : 'City Panel'}
+                Back to {user?.role === 'BOSS' ? 'Executive Panel' : 'State Panel'}
               </Link>
             )}
 

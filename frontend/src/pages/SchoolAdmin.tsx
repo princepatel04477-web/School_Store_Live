@@ -5,7 +5,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import { useAuth } from '../auth';
 import {
   api, download, money, money2, num, panel, relative,
-  type Commission, type Dashboard, type ExportJob, type FilterOptions,
+  type Dashboard, type ExportJob, type FilterOptions,
   type ImportJob, type PanelOrder, type PanelSchool, type PanelStudent, type PanelTeacher,
   type StudentOrders,
 } from '../api';
@@ -233,10 +233,6 @@ function DashboardBody({ data }: { data: Dashboard }) {
           {hasSales && <p className="fine pad-tight">An order with items in two categories counts once in each, so category orders can add up to more than the total.</p>}
         </section>
 
-        <section className="card">
-          <div className="card-head"><h2>Commission</h2></div>
-          <CommissionCard commission={data.commission} />
-        </section>
       </div>
 
     </>
@@ -257,32 +253,6 @@ function StatCard({ label, value, hint, accent, icon: Icon }: {
   );
 }
 
-function CommissionCard({ commission }: { commission: Commission }) {
-  if (!commission.rate_set) {
-    return (
-      <div className="commission empty-rate">
-        <div className="rate-badge muted-badge">Rate not set</div>
-        <dl>
-          <div><dt>Gross sales (basis)</dt><dd>{money2(commission.gross_sales)}</dd></div>
-          <div><dt>Commission rate</dt><dd className="muted">Not set on this school</dd></div>
-          <div><dt>Commission</dt><dd className="muted">-</dd></div>
-        </dl>
-        <p className="fine">{commission.note}</p>
-      </div>
-    );
-  }
-  return (
-    <div className="commission">
-      <div className="rate-badge">{commission.rate_display}</div>
-      <dl>
-        <div><dt>Gross sales (basis)</dt><dd>{money2(commission.gross_sales)}</dd></div>
-        <div><dt>Commission rate</dt><dd>{commission.rate_display}</dd></div>
-        <div><dt>Commission ({commission.currency})</dt><dd className="big">{money2(commission.commission_amount)}</dd></div>
-      </dl>
-
-    </div>
-  );
-}
 
 /* ------------------------------------------------------------------ *
  * 2. Orders table

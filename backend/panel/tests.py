@@ -271,9 +271,9 @@ class CommissionTests(PanelTestBase):
         self.rollup()
 
         today = timezone.localdate()
-        payload = login(self.admin).get(
+        payload = login(User.objects.get(username="boss")).get(
             "/api/panel/commission/",
-            {"date_from": today.isoformat(), "date_to": today.isoformat()},
+            {"school": str(self.school.pk), "date_from": today.isoformat(), "date_to": today.isoformat()},
         ).json()
         self.assertEqual(Decimal(payload["gross_sales"]), Decimal("100.00"))
         commission = payload["commission"]
@@ -289,9 +289,9 @@ class CommissionTests(PanelTestBase):
         self.rollup()
 
         today = timezone.localdate()
-        payload = login(self.admin).get(
+        payload = login(User.objects.get(username="boss")).get(
             "/api/panel/commission/",
-            {"date_from": today.isoformat(), "date_to": today.isoformat()},
+            {"school": str(self.school.pk), "date_from": today.isoformat(), "date_to": today.isoformat()},
         ).json()
         commission = payload["commission"]
         self.assertFalse(commission["rate_set"])
@@ -308,14 +308,14 @@ class CommissionTests(PanelTestBase):
         self.make_order(quantity=2, days_ago=0)
         self.rollup()
         today = timezone.localdate()
-        client = login(self.admin)
+        client = login(User.objects.get(username="boss"))
         amounts = []
         for rate in ("5.00", "20.00"):
             self.school.commission_rate = Decimal(rate)
             self.school.save(update_fields=["commission_rate"])
             payload = client.get(
                 "/api/panel/commission/",
-                {"date_from": today.isoformat(), "date_to": today.isoformat()},
+                {"school": str(self.school.pk), "date_from": today.isoformat(), "date_to": today.isoformat()},
             ).json()
             amounts.append(Decimal(payload["commission"]["commission_amount"]))
         self.assertEqual(amounts, [Decimal("5.00"), Decimal("20.00")])

@@ -464,9 +464,9 @@ class OrderCreateSerializer(serializers.Serializer):
         if user.role == "BOSS" or getattr(user, "is_superuser", False):
             return student
         if user.role == "ADMIN":
-            if student.city_id != user.city_id:
+            if not user.manages_city(student.city_id):
                 raise PermissionDenied(
-                    "Admins can only place orders for students in their city."
+                    "Admins can only place orders for students in their state."
                 )
             return student
         if user.role in ("SCHOOL_ADMIN", "TEACHER"):

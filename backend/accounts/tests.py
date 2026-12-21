@@ -21,6 +21,7 @@ class RolesPermissionsAndScopingTests(TestCase):
     def setUpTestData(cls):
         call_command("seed_data")
         cls.surat = City.objects.get(code="SUR")
+        City.objects.filter(code="AMD").update(state="Other test state")
         cls.ahmedabad = City.objects.get(code="AMD")
 
         cls.dps_surat = School.objects.get(code="DPS-SUR")
@@ -198,9 +199,9 @@ class RolesPermissionsAndScopingTests(TestCase):
             )
             self.assertEqual(bad_order.status_code, 403)
 
-    def test_admin_from_city_a_cannot_see_or_modify_city_b(self):
+    def test_admin_cannot_see_or_modify_another_state(self):
         """
-        Requirement 7: Prove an Admin from City A (Surat) cannot see or modify City B (Ahmedabad).
+        The two city fixtures belong to different states.
         """
         client = self._jwt_client(self.admin_surat)
 

@@ -31,7 +31,7 @@ class MeasurementTestBase(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.surat = City.objects.create(name="Surat", code="SUR")
-        cls.ahmedabad = City.objects.create(name="Ahmedabad", code="AMD")
+        cls.ahmedabad = City.objects.create(name="Ahmedabad", code="AMD", state="Other test state")
         cls.school = School.objects.create(city=cls.surat, name="Alpha School", code="ALPHA")
         cls.other_school = School.objects.create(city=cls.ahmedabad, name="Beta School", code="BETA")
 

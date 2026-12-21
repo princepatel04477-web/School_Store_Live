@@ -39,9 +39,12 @@ const AccountPage = lazy(() =>
 );
 const Login = lazy(() => import('./pages/Login'));
 const Parent = lazy(() => import('./pages/Parent'));
+const TeacherLogin = lazy(() => import('./pages/TeacherLogin'));
 const Teacher = lazy(() => import('./pages/Teacher'));
 const SchoolAdmin = lazy(() => import('./pages/SchoolAdmin'));
-const CityAdmin = lazy(() => import('./pages/CityAdmin'));
+const SchoolPartnerLogin = lazy(() => import('./pages/SchoolPartnerLogin'));
+const SchoolPartnerPortal = lazy(() => import('./pages/SchoolPartnerPortal'));
+const StateAdmin = lazy(() => import('./pages/StateAdmin'));
 const BossPanel = lazy(() => import('./pages/BossPanel'));
 const Retailer = lazy(() => import('./pages/Retailer'));
 const AdminPortal = lazy(() => import('./pages/AdminPortal'));
@@ -78,8 +81,9 @@ export const homeFor = (role?: string, cityId?: string | null) =>
     ? '/account'
     : role === 'TEACHER'
     ? '/teacher'
+    : role === 'SCHOOL_PARTNER' ? '/school/dashboard'
     : role === 'ADMIN'
-    ? (cityId ? '/city' : '/portal')
+    ? (cityId ? '/state' : '/portal')
     : role === 'RETAILER'
     ? '/retailer'
     : role === 'ID_OFFICE'
@@ -109,7 +113,7 @@ export default function App() {
 
   const isPortal =
     location.pathname.startsWith('/boss') ||
-    location.pathname.startsWith('/city') ||
+    location.pathname.startsWith('/state') ||
     location.pathname.startsWith('/school') ||
     location.pathname.startsWith('/teacher') ||
     location.pathname.startsWith('/retailer') ||
@@ -284,9 +288,13 @@ export default function App() {
               <Route path="/refunds" element={<RefundPage />} />
 
               {/* Protected Management / Portal Routes */}
+              <Route path="/teacher/login" element={<TeacherLogin />} />
+              <Route path="/city/*" element={<Navigate replace to="/state" />} />
+              <Route path="/school/login" element={<SchoolPartnerLogin />} />
+              <Route path="/school/dashboard/*" element={<Guard roles={['SCHOOL_PARTNER']}><SchoolPartnerPortal /></Guard>} />
               <Route path="/login" element={<Login />} />
               <Route path="/boss/*" element={<Guard roles={['BOSS']}><BossPanel /></Guard>} />
-              <Route path="/city/*" element={<Guard roles={['ADMIN', 'BOSS']}><CityAdmin /></Guard>} />
+              <Route path="/state/*" element={<Guard roles={['ADMIN', 'BOSS']}><StateAdmin /></Guard>} />
               <Route path="/school/*" element={<Guard roles={['SCHOOL_ADMIN', 'ADMIN', 'BOSS']}><SchoolAdmin /></Guard>} />
               <Route path="/parent/*" element={<Guard roles={['PARENT']} parentOtp><Parent /></Guard>} />
               <Route path="/teacher/*" element={<Guard roles={['TEACHER', 'SCHOOL_ADMIN']}><Teacher /></Guard>} />

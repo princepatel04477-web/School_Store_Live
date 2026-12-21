@@ -16,10 +16,12 @@ import { RetailersManager } from '../components/admin/retail/RetailersManager';
 import { SchoolRequestsReview } from '../components/admin/retail/SchoolRequestsReview';
 import { TeacherControlView } from '../components/admin/TeacherControlView';
 
+import { SchoolPartnersManager } from '../components/admin/SchoolPartnersManager';
 const NAV: PanelNavItem[] = [
+  { to: 'school-partners', label: 'School Partners', icon: SchoolBuilding },
   { to: '', label: 'Overview', icon: Overview, end: true },
   { to: 'analytics', label: 'Rankings', icon: BarChartIcon },
-  { to: 'management', label: 'Staff & Cities', icon: Users },
+  { to: 'management', label: 'Staff & States', icon: Users },
   { to: 'teachers', label: 'Teachers & ID Access', icon: Users },
   { to: 'schools', label: 'School Commissions', icon: SchoolBuilding },
   { to: 'payments', label: 'Payments to check', icon: ShoppingBag },
@@ -52,6 +54,7 @@ export default function BossPanel() {
         <Route path="analytics" element={<BossAnalyticsChartsView />} />
         <Route path="management" element={<BossStaffManagementView />} />
         <Route path="teachers" element={<TeacherControlView />} />
+        <Route path="school-partners" element={<SchoolPartnersManager />} />
         <Route path="schools" element={<BossSchoolsCommissionView />} />
         <Route path="payments" element={<BossPayments />} />
         <Route path="view-as" element={<BossViewAsView />} />
@@ -158,7 +161,7 @@ function BossFilterBar({ state }: { state: ReturnType<typeof useBossFilterState>
           <select value={cityId} onChange={(e) => { setCityId(e.target.value); setSchoolId(''); }}>
             <option value="">All cities</option>
             {filterOpts?.cities.map((c) => (
-              <option key={c.id} value={c.id}>{c.name} ({c.code})</option>
+              <option key={c.id} value={c.id}>{c.name}</option>
             ))}
           </select>
         </label>
@@ -452,11 +455,17 @@ function BossStaffManagementView() {
   });
   const cities = citiesData?.results ?? [];
 
+  const states = useQuery({ queryKey: ['admin-states'], queryFn: bossPanel.states });
+  const assignState = useMutation({
+    mutationFn: ({ id, city }: { id: string; city: string }) => bossPanel.assignState(id, city),
+    onSuccess: () => refetchAdmins(),
+  });
   const toggleCityActive = useMutation({
     mutationFn: ({ id, active }: { id: string; active: boolean }) =>
       bossPanel.updateCity(id, { active }),
     onSuccess: () => {
       refetchCities();
+      states.refetch();
       queryClient.invalidateQueries({ queryKey: ['boss-filter-options'] });
     },
   });
@@ -466,12 +475,12 @@ function BossStaffManagementView() {
       <div className="page-head">
         <div>
           <div className="eyebrow">ADMINISTRATION</div>
-          <h1>Staff &amp; City Governance</h1>
-          <p className="muted">Create and assign City Admins, add new operational cities, and manage staff access.</p>
+          <h1>State Admins &amp; Cities</h1>
+          <p className="muted">Create and assign State Admins, add new operational cities, and manage staff access.</p>
         </div>
         <div style={{ display: 'flex', gap: '8px' }}>
-          <button className="primary" style={{ width: 'auto' }} onClick={() => setCreateAdminModal(true)}>
-            + Create City Admin
+          <button className="primary" style={{ width: 'auto' }} disabled={!states.data?.length} onClick={() => setCreateAdminModal(true)}>
+            + Create State Admin
           </button>
           <button className="secondary" style={{ width: 'auto' }} onClick={() => setCreateCityModal(true)}>
             + Add City
@@ -479,10 +488,11 @@ function BossStaffManagementView() {
         </div>
       </div>
 
-      {/* City Admins Table */}
+      {assignState.error && <p role="alert" className="error">{assignState.error.message}</p>}
+      {/* State Admins Table */}
       <div className="card" style={{ marginBottom: '24px' }}>
         <div className="card-head">
-          <h2>City Admins</h2>
+          <h2>State Admins</h2>
           <span className="badge s-approved">{admins.length} Admins</span>
         </div>
         <div className="table-scroll">
@@ -490,7 +500,7 @@ function BossStaffManagementView() {
             <thead>
               <tr>
                 <th>Username</th>
-                <th>Assigned City</th>
+                <th>Assigned State</th>
                 <th>Contact</th>
                 <th>Status</th>
                 <th>Created</th>
@@ -498,7 +508,7 @@ function BossStaffManagementView() {
             </thead>
             <tbody>
               {admins.length === 0 ? (
-                <tr><td colSpan={5} className="muted" style={{ textAlign: 'center', padding: '24px' }}>No city admins configured yet.</td></tr>
+                <tr><td colSpan={5} className="muted" style={{ textAlign: 'center', padding: '24px' }}>No state admins configured yet.</td></tr>
               ) : (
                 admins.map((a) => (
                   <tr key={a.id}>
@@ -507,7 +517,13 @@ function BossStaffManagementView() {
                       <small className="muted">{[a.first_name, a.last_name].filter(Boolean).join(' ')}</small>
                     </td>
                     <td>
-                      <span className="badge s-confirmed">{a.city_name || 'Unassigned'}</span>
+                      <select aria-label={`Assigned state for ${a.username}`}
+                        value={states.data?.find(s => s.name === a.city_state)?.id ?? ''}
+                        disabled={!states.data?.length || assignState.isPending}
+                        onChange={e => assignState.mutate({id: a.id, city: e.target.value})}>
+                        <option disabled value="">{a.city_state || 'Assign state'}</option>
+                        {states.data?.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                      </select>
                     </td>
                     <td>
                       <div>{a.email || '-'}</div>
@@ -572,7 +588,7 @@ function BossStaffManagementView() {
       {/* Create Admin Modal */}
       {createAdminModal && (
         <CreateAdminModal
-          cities={cities}
+          cities={states.data ?? []}
           onClose={() => setCreateAdminModal(false)}
           onSuccess={() => {
             setCreateAdminModal(false);
@@ -588,6 +604,7 @@ function BossStaffManagementView() {
           onSuccess={() => {
             setCreateCityModal(false);
             refetchCities();
+            states.refetch();
           }}
         />
       )}
@@ -600,7 +617,7 @@ function CreateAdminModal({
   onClose,
   onSuccess,
 }: {
-  cities: { id: string; name: string; code: string }[];
+  cities: { id: string; name: string }[];
   onClose: () => void;
   onSuccess: () => void;
 }) {
@@ -621,14 +638,14 @@ function CreateAdminModal({
         phone,
       }),
     onSuccess: () => onSuccess(),
-    onError: (err: any) => setErrorMsg(err.message || 'Failed to create City Admin.'),
+    onError: (err: any) => setErrorMsg(err.message || 'Failed to create State Admin.'),
   });
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <div className="card-head">
-          <h2>Create City Admin</h2>
+          <h2>Create State Admin</h2>
           <button className="icon-btn" onClick={onClose} aria-label="Close"><X width={18} height={18} /></button>
         </div>
         <form
@@ -642,17 +659,17 @@ function CreateAdminModal({
           {errorMsg && <div className="error">{errorMsg}</div>}
 
           <label>
-            <span>Assigned City:</span>
+            <span>Assigned State:</span>
             <select value={cityId} onChange={(e) => setCityId(e.target.value)} required>
               {cities.map((c) => (
-                <option key={c.id} value={c.id}>{c.name} ({c.code})</option>
+                <option key={c.id} value={c.id}>{c.name}</option>
               ))}
             </select>
           </label>
 
           <label>
             <span>Username:</span>
-            <input type="text" value={username} onChange={(e) => setUsername(e.target.value)} required placeholder="e.g. surat_admin" />
+            <input type="text" value={username} onChange={(e) => setUsername(e.target.value)} required placeholder="e.g. gujarat_admin" />
           </label>
 
           <label>
@@ -926,16 +943,16 @@ function EditCommissionModal({
 }
 
 /* ------------------------------------------------------------------ *
- * 5. "View As" Access (Requirement 9: Open Admin view for any city, School view for any school)
+ * 5. "View As" Access (Requirement 9: Open Admin view for any state, School view for any school)
  * ------------------------------------------------------------------ */
 function BossViewAsView() {
   const navigate = useNavigate();
 
   const { data: citiesData } = useQuery({
-    queryKey: ['boss-viewas-cities'],
-    queryFn: () => bossPanel.citiesList(),
+    queryKey: ['admin-states'],
+    queryFn: bossPanel.states,
   });
-  const cities = citiesData?.results ?? [];
+  const cities = citiesData ?? [];
 
   const { data: schoolsData } = useQuery({
     queryKey: ['boss-viewas-schools'],
@@ -950,21 +967,21 @@ function BossViewAsView() {
           <div className="eyebrow">AUDIT &amp; IMPERSONATION</div>
           <h1>"View As" Access</h1>
           <p className="muted">
-            Boss accounts can open the Admin view for any city or the School view for any school (read-only by default).
+            Boss accounts can open the Admin view for any state or the School view for any school (read-only by default).
           </p>
         </div>
       </div>
 
       <div className="panel-grid">
-        {/* View City Admin Panel */}
+        {/* View State Admin Panel */}
         <div className="card">
           <div className="card-head">
-            <h2>View as City Admin</h2>
-            <span className="badge s-processing">City Scope</span>
+            <h2>View as State Admin</h2>
+            <span className="badge s-processing">State Scope</span>
           </div>
           <div className="pad">
             <p className="muted" style={{ fontSize: '13px', margin: '0 0 16px' }}>
-              Jump into any city's operations to inspect local orders, variant inventory stock, and fulfillment queues.
+              Open the daily sales summary for a state.
             </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
               {cities.map((c) => (
@@ -981,10 +998,10 @@ function BossViewAsView() {
                   }}
                 >
                   <div>
-                    <b>{c.name}</b> <span className="mono muted">({c.code})</span>
+                    <b>{c.name}</b>
                   </div>
-                  <Link to={`/city?city=${c.id}`} className="secondary" style={{ width: 'auto', fontSize: '12px' }}>
-                    Open City Panel ↗
+                  <Link to={`/state?city=${c.id}`} className="secondary" style={{ width: 'auto', fontSize: '12px' }}>
+                    Open State Panel ↗
                   </Link>
                 </div>
               ))}

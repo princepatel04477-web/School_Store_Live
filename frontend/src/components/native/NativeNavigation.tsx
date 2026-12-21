@@ -109,7 +109,7 @@ export function NativeNavigation({ onOpenBag, bagCount = 0 }: NativeNavigationPr
       ];
     }
     if (role === 'BOSS' || role === 'ADMIN') {
-      const base = role === 'BOSS' ? '/boss' : '/city';
+      const base = role === 'BOSS' ? '/boss' : '/state';
       return [
         {
           id: 'panel-home',
@@ -217,7 +217,7 @@ export function NativeNavigation({ onOpenBag, bagCount = 0 }: NativeNavigationPr
   else if (location.pathname.startsWith('/teacher')) screenTitle = 'Teacher Portal';
   else if (location.pathname.startsWith('/school')) screenTitle = 'School Portal';
   else if (location.pathname.startsWith('/boss')) screenTitle = 'Boss Panel';
-  else if (location.pathname.startsWith('/city')) screenTitle = 'City Admin';
+  else if (location.pathname.startsWith('/state')) screenTitle = 'State Admin';
 
   return (
     <>

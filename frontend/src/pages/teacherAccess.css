@@ -1,0 +1,12 @@
+.teacher-access { min-height: 100dvh; display: grid; place-items: center; padding: 24px; background: var(--paper, #f5f7fa); }
+.teacher-access .teacher-credentials { width: min(100%, 440px); box-shadow: 0 18px 60px #16365b12; }
+.teacher-credentials { display: grid; gap: 18px; padding: clamp(20px, 4vw, 36px); min-width: 0; }
+.teacher-credentials :is(h1,h2,p) { margin: 0; }
+.teacher-credentials label:not([hidden]) { display: grid; gap: 7px; font-weight: 600; }
+.teacher-credentials label[hidden] { display: none; }
+.teacher-credentials input { width: 100%; min-width: 0; padding: 12px; border: 1px solid var(--line, #ccd5dd); border-radius: 8px; font: inherit; }
+.teacher-credentials input[name=code] { letter-spacing: .18em; }
+.teacher-office-grid { display: grid; gap: 24px; grid-template-columns: minmax(300px, 2fr) 3fr; align-items: start; }
+.teacher-access-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px; overflow-wrap: anywhere; border-top: 1px solid var(--line, #ddd); }
+.teacher-access-row button { width: auto; }
+@media(max-width: 780px) { .teacher-office-grid { grid-template-columns: 1fr; } }

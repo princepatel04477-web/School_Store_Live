@@ -32,6 +32,7 @@ from analytics.models import DailySchoolTotal
 from analytics.series import fill_series
 from common.models import ImportJob
 from common.pagination import BoundedCursorPagination, BoundedPageNumberPagination
+from common.permissions import CommissionAccess, can_view_commissions
 from common.permissions import RoleScopedPermission
 from orders.models import Order, PaymentEvent
 from orders.payment_view import reconcile_order
@@ -167,10 +168,14 @@ class DashboardView(SchoolScopedMixin, APIView):
                 "in two categories is counted once in each.",
             ],
         }
+        if not can_view_commissions(request.user):
+            payload.pop("commission", None)
+            payload["school"].pop("commission_rate", None)
         return Response(payload)
 
 
 class CommissionView(SchoolScopedMixin, APIView):
+    permission_classes = [RoleScopedPermission, CommissionAccess]
     """
     Requirement 7: gross sales for the school plus the commission derived
     from `School.commission_rate`. Reports "not set" when the rate is empty -
@@ -718,6 +723,7 @@ class CityDailySalesView(APIView):
         if not (user and user.is_authenticated and user.role in ("BOSS", "ADMIN")):
             raise PermissionDenied("Only Boss or Admin can access city daily sales.")
 
+        from schools.models import City
         city_id = request.query_params.get("city")
         if user.role == "ADMIN":
             if not user.city_id:
@@ -746,7 +752,9 @@ class CityDailySalesView(APIView):
         if not city:
             raise NotFound("City not found.")
 
-        totals = DailySchoolTotal.objects.filter(date=target_date, city_id=city_id).aggregate(
+        city_ids = (City.objects.filter(state__iexact=city.state).values_list("pk", flat=True)
+                    if city.state.strip() else [city.pk])
+        totals = DailySchoolTotal.objects.filter(date=target_date, city_id__in=city_ids).aggregate(
             orders=Sum("orders"),
             units=Sum("units"),
             revenue=Sum("revenue"),
@@ -757,7 +765,7 @@ class CityDailySalesView(APIView):
 
         # Category breakdown via idx_dailysales_date_city on (date, city)
         cat_summaries = (
-            DailySalesSummary.objects.filter(date=target_date, city_id=city_id)
+            DailySalesSummary.objects.filter(date=target_date, city_id__in=city_ids)
             .values("category_id", "category__name")
             .annotate(
                 orders=Sum("orders"),
@@ -780,7 +788,7 @@ class CityDailySalesView(APIView):
 
         # School breakdown for the city on that date
         school_summaries = (
-            DailySchoolTotal.objects.filter(date=target_date, city_id=city_id)
+            DailySchoolTotal.objects.filter(date=target_date, city_id__in=city_ids)
             .select_related("school")
             .order_by("-revenue")
         )
@@ -800,7 +808,7 @@ class CityDailySalesView(APIView):
         trend_start = target_date - dt.timedelta(days=CITY_TREND_DAYS - 1)
         trend_rows = (
             DailySchoolTotal.objects.filter(
-                city_id=city_id, date__gte=trend_start, date__lte=target_date
+                city_id__in=city_ids, date__gte=trend_start, date__lte=target_date
             )
             .values("date")
             .annotate(orders=Sum("orders"), units=Sum("units"), revenue=Sum("revenue"))
@@ -827,7 +835,7 @@ class CityDailySalesView(APIView):
             ],
             "city": {
                 "id": str(city.id),
-                "name": city.name,
+                "name": city.state or city.name,
                 "code": city.code,
             },
             "totals": {
@@ -919,7 +927,7 @@ class TailorSheetViewSet(
     GET  /api/panel/tailor-sheets/{id}/            -> poll: status + download link
     GET  /api/panel/tailor-sheets/{id}/download/   -> the finished workbook
 
-    An Admin's sheet only ever holds their own city's orders: the city is
+    An Admin's sheet only ever holds their own state's orders: the city is
     stored on the job and applied again when the file is built.
     """
 
@@ -933,7 +941,7 @@ class TailorSheetViewSet(
         user = self.request.user
         qs = ExportJob.objects.filter(job_type=ExportJob.JobType.TAILOR_SHEET).select_related("requested_by")
         if user.role == "ADMIN":
-            qs = qs.filter(city_id=user.city_id)
+            qs = qs.filter(city_id__in=user.state_city_ids)
         return qs.order_by("-created_at")
 
     def create(self, request, *args, **kwargs):
@@ -950,13 +958,13 @@ class TailorSheetViewSet(
         if filters.schools:
             found = School.objects.filter(pk__in=filters.schools)
             if city_id:
-                found = found.filter(city_id=city_id)
+                found = found.filter(city_id__in=user.state_city_ids)
             if found.count() != len(set(filters.schools)):
-                raise ValidationError({"schools": "Choose schools in your city."})
+                raise ValidationError({"schools": "Choose schools in your state."})
         label = "all"
         if filters.order:
             order = Order.objects.filter(pk=filters.order).only("order_number", "city_id").first()
-            if order is None or (city_id and order.city_id != city_id):
+            if order is None or (city_id and not user.manages_city(order.city_id)):
                 raise NotFound("Order not found.")
             label = order.order_number.lower()
 

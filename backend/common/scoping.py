@@ -39,9 +39,9 @@ def apply_user_scope(
             return qs.none()
         if include_null_scope_for_catalog:
             return qs.filter(
-                Q(**{city_field: city_id}) | Q(**{f"{city_field}__isnull": True})
+                Q(**{f"{city_field}__in": user.state_city_ids}) | Q(**{f"{city_field}__isnull": True})
             )
-        return qs.filter(**{city_field: city_id})
+        return qs.filter(**{f"{city_field}__in": user.state_city_ids})
 
     if role in ("SCHOOL_ADMIN", "TEACHER"):
         if role == "TEACHER" and getattr(user, "all_schools_access", False):

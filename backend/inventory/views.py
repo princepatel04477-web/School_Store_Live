@@ -97,6 +97,8 @@ class StockMovementViewSet(
 
     def get_queryset(self):
         qs = super().get_queryset()
+        if city := self.request.query_params.get("city"):
+            qs = qs.filter(city_id=city)
         variant_param = self.request.query_params.get("variant")
         if variant_param:
             qs = qs.filter(variant_id=variant_param)

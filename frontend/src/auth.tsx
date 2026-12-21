@@ -6,6 +6,7 @@ type C = {
   user: User | null;
   loading: boolean;
   /** Resolves with the signed-in user so callers can route by role. */
+  acceptTeacher: (tokens: {access:string; refresh:string; user:User}) => Promise<User>;
   signIn: (u: string, p: string) => Promise<User>;
   signUp: (x: unknown) => Promise<User>;
   /** Parent sign-in with mobile number + OTP (creates the account on first use). */
@@ -18,6 +19,7 @@ type C = {
 const Context = createContext<C>({
   user: null,
   loading: true,
+  acceptTeacher: async () => { throw new Error('not ready'); },
   signIn: async () => { throw new Error('not ready'); },
   signUp: async () => { throw new Error('not ready'); },
   signInWithOtp: async () => { throw new Error('not ready'); },
@@ -62,6 +64,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       value={{
         user,
         loading,
+        acceptTeacher: save,
         signIn: async (u, p) => save(await auth.login(u, p)),
         signUp: async (x) => save(await auth.register(x)),
         signInWithOtp: async (phone, otp) => {

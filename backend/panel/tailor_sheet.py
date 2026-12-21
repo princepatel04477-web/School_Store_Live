@@ -97,7 +97,7 @@ class TailorFilters:
         }
 
 
-def tailor_orders_qs(filters: TailorFilters, city_id=None) -> QuerySet[Order]:
+def tailor_orders_qs(filters: TailorFilters, city_id=None, state_scope=False) -> QuerySet[Order]:
     """
     The orders on the sheet, sorted school, grade order, section, student.
 
@@ -107,7 +107,9 @@ def tailor_orders_qs(filters: TailorFilters, city_id=None) -> QuerySet[Order]:
     """
     qs = Order.objects.all()
     if city_id:
-        qs = qs.filter(city_id=city_id)
+        from schools.models import City
+        state = City.objects.filter(pk=city_id).values_list("state", flat=True).first() if state_scope else None
+        qs = qs.filter(city__state__iexact=state) if state else qs.filter(city_id=city_id)
     if filters.order:
         qs = qs.filter(pk=filters.order)
     else:

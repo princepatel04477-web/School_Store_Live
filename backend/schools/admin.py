@@ -1,3 +1,4 @@
+from common.permissions import can_view_commissions
 from django.contrib import admin
 from .models import City, Grade, School, SchoolBranch, Student, StudentMeasurement
 
@@ -27,6 +28,17 @@ class SchoolBranchInline(admin.TabularInline):
 
 @admin.register(School)
 class SchoolAdmin(admin.ModelAdmin):
+    def get_list_display(self, request):
+        return self._visible_fields(request, self.list_display)
+
+    def get_fields(self, request, obj=None):
+        return self._visible_fields(request, self.fields)
+
+    def _visible_fields(self, request, fields):
+        if can_view_commissions(request.user):
+            return fields
+        return tuple(field for field in fields if field != "commission_rate")
+
     list_display = (
         "name",
         "code",

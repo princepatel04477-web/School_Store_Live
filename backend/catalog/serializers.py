@@ -53,9 +53,9 @@ class ProductVariantSerializer(serializers.ModelSerializer):
             user = request.user
             product = attrs.get("product") or getattr(self.instance, "product", None)
             if user.role == "ADMIN" and product and product.school and product.school.city_id:
-                if product.school.city_id != user.city_id:
+                if not user.manages_city(product.school.city_id):
                     raise PermissionDenied(
-                        "Admins can only manage variants for schools in their own city."
+                        "Admins can only manage variants for schools in their own state."
                     )
         return attrs
 
@@ -146,9 +146,9 @@ class ProductSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         user = self.context["request"].user
         school = attrs.get("school") or getattr(self.instance, "school", None)
-        if user.role == "ADMIN" and school and school.city_id != user.city_id:
+        if user.role == "ADMIN" and school and not user.manages_city(school.city_id):
             raise PermissionDenied(
-                "Admins can only manage products for schools in their own city."
+                "Admins can only manage products for schools in their own state."
             )
 
         cost_price = attrs.get("cost_price")

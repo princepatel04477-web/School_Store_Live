@@ -183,7 +183,7 @@ def get_product_wise_sales(school_id, date_from: date, date_to: date, *, branch_
         .values(
             "variant__product_id",
             "variant__product__name",
-            "variant__product__image_url",
+            "variant__product__images",
             "variant__product__category__name",
         )
         .annotate(qty_sold=Sum("quantity"), sales=Sum(line_expr, output_field=DecimalField(max_digits=14, decimal_places=2)))
@@ -222,7 +222,7 @@ def get_product_wise_sales(school_id, date_from: date, date_to: date, *, branch_
         out.append({
             "product_id": pid,
             "product_name": r["variant__product__name"] or "Product",
-            "image_url": r["variant__product__image_url"] or "",
+            "image_url": (r["variant__product__images"] or [""])[0],
             "category": r["variant__product__category__name"] or "Uncategorized",
             "quantity_sold": qty_sold,
             "returned_quantity": qty_ret,

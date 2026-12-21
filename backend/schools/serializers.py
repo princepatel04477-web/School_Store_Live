@@ -1,6 +1,7 @@
 import uuid
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
+from common.permissions import can_view_commissions
 from django.db import transaction
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -45,6 +46,12 @@ class SchoolBranchSerializer(serializers.ModelSerializer):
 
 
 class SchoolSerializer(serializers.ModelSerializer):
+    def get_fields(self):
+        fields = super().get_fields()
+        if not can_view_commissions(getattr(self.context.get("request"), "user", None)):
+            fields.pop("commission_rate", None)
+        return fields
+
     city_name = serializers.CharField(source="city.name", read_only=True)
     # Classes this school has, by name ("Nursery", "Class 1", ...). Empty: every class.
     grades = serializers.SlugRelatedField(
@@ -100,11 +107,12 @@ class SchoolSerializer(serializers.ModelSerializer):
             )
         city = attrs.get("city") or getattr(self.instance, "city", None)
         if user.role == "ADMIN":
-            if city and city.id != user.city_id:
+            if city and not user.manages_city(city.id):
                 raise PermissionDenied(
-                    "Admins can only manage schools in their own city."
+                    "Admins can only manage schools in their own state."
                 )
-            attrs["city_id"] = user.city_id
+            if not city and user.city_id:
+                attrs["city"] = user.city
         return attrs
 
 
@@ -126,7 +134,7 @@ class StudentSerializer(serializers.ModelSerializer):
     photo_url = serializers.SerializerMethodField()
     id_card_status = serializers.SerializerMethodField()
     # Optional: school staff get it filled from their JWT scope, Admins must pass
-    # a school inside their city.
+    # a school inside their state.
     school = serializers.PrimaryKeyRelatedField(
         queryset=School.objects.all(), required=False, allow_null=True
     )
@@ -236,9 +244,9 @@ class StudentSerializer(serializers.ModelSerializer):
         elif user.role in ("ADMIN", "BOSS") or getattr(user, "is_superuser", False):
             if not school:
                 raise ValidationError({"school": "School is required."})
-            if user.role == "ADMIN" and school.city_id != user.city_id:
+            if user.role == "ADMIN" and not user.manages_city(school.city_id):
                 raise PermissionDenied(
-                    "Admins can only manage students in schools within their city."
+                    "Admins can only manage students in schools within their state."
                 )
         else:
             raise PermissionDenied(

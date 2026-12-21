@@ -9,7 +9,7 @@ import { KeyIcon, Smartphone, UserPlus } from '../components/ui/icons';
 
 const ROLE_LABEL: Record<string, string> = {
   BOSS: 'Owner',
-  ADMIN: 'City admin',
+  ADMIN: 'State admin',
   SCHOOL_ADMIN: 'School admin',
   TEACHER: 'Teacher',
   PARENT: 'Parent',
@@ -113,6 +113,8 @@ export default function Login() {
               <strong>Already have a user ID? Sign in with password</strong>
             </span>
           </button>
+          <Link className="link-button" to="/teacher/login">Teacher login</Link>
+          <Link className="link-button" to="/school/login">School partner sign in</Link>
         </div>
 
         <button

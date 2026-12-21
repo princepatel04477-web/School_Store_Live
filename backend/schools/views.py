@@ -79,6 +79,14 @@ class CityViewSet(
     read_roles = ("BOSS", "ADMIN", "SCHOOL_ADMIN", "TEACHER", "PARENT")
     write_roles = ("BOSS",)
 
+    @action(detail=False, methods=["get"])
+    def states(self, request):
+        states = {}
+        for city in self.get_queryset().filter(active=True).order_by("state", "name"):
+            if city.state.strip():
+                states.setdefault(city.state, city.id)
+        return Response([{"name": state, "id": city_id} for state, city_id in states.items()])
+
     scope_city_field = "id"
     scope_school_field = None
     scope_parent_field = None
@@ -94,6 +102,8 @@ class CityViewSet(
             or (user.role == "TEACHER" and getattr(user, "all_schools_access", False))
         ):
             return qs
+        if user.role == "ADMIN":
+            return qs.filter(pk__in=user.state_city_ids)
         if user.city_id:
             return qs.filter(id=user.city_id)
         return qs.none()
@@ -621,7 +631,7 @@ class SchoolClassViewSet(ScopedQuerysetMixin, viewsets.ModelViewSet):
     def scope_queryset(self, qs):
         user = self.request.user
         if user.is_authenticated and user.role == "ADMIN" and user.city_id:
-            return qs.filter(school__city_id=user.city_id)
+            return qs.filter(school__city_id__in=user.state_city_ids)
         return super().scope_queryset(qs)
 
     def get_queryset(self):
@@ -749,9 +759,9 @@ class StudentImportViewSet(ScopedQuerysetMixin, viewsets.ReadOnlyModelViewSet):
             school = School.objects.select_related("city").get(pk=user.school_id)
         elif school is None:
             raise ValidationError({"school": "School is required."})
-        elif user.role == "ADMIN" and school.city_id != user.city_id:
+        elif user.role == "ADMIN" and not user.manages_city(school.city_id):
             raise PermissionDenied(
-                "Admins can only import students for schools in their city."
+                "Admins can only import students for schools in their state."
             )
 
         job = ImportJob.objects.create(

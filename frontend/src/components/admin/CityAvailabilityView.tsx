@@ -37,7 +37,6 @@ export function CityAvailabilityView() {
 
   // Selected City (Admins are locked to their own city, Boss can choose)
   const canManageIndia = user?.role === 'BOSS';
-  const isCityAdmin = user?.role === 'ADMIN' && Boolean(user?.city);
   const [selectedCityId, setSelectedCityId] = useState<string>('');
   const [receiptProduct, setReceiptProduct] = useState<ProductStockGroup | null>(null);
   const [receiptSizes, setReceiptSizes] = useState<string[]>([]);
@@ -67,12 +66,12 @@ export function CityAvailabilityView() {
   // Fetch Cities
   const { data: citiesData } = useQuery({
     queryKey: ['portal-cities'],
-    queryFn: () => portalApi.cities(),
+    queryFn: () => allPages(portalApi.cities, { page_size: '200' }),
   });
   const cities = citiesData?.results ?? [];
 
   // Effective city ID (default to first city if none selected for Boss)
-  const activeCityId = isCityAdmin ? user?.city || '' : selectedCityId || (canManageIndia ? 'india' : cities[0]?.id || '');
+  const activeCityId = selectedCityId || (canManageIndia ? 'india' : cities[0]?.id || '');
   const isIndia = activeCityId === 'india';
   const inventoryLocation = isIndia ? 'India' : cities.find((city) => city.id === activeCityId)?.name || 'Selected city';
   const stockLocation = isIndia ? { scope: 'india' as const } : { city: activeCityId };
@@ -351,20 +350,6 @@ export function CityAvailabilityView() {
           {/* City Selector */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <span style={{ fontSize: '13px', fontWeight: 700 }}>Inventory:</span>
-            {isCityAdmin ? (
-              <span
-                style={{
-                  fontSize: '13px',
-                  fontWeight: 700,
-                  background: 'var(--paper)',
-                  padding: '6px 12px',
-                  borderRadius: 'var(--radius-md)',
-                  border: '1px solid var(--line)',
-                }}
-              >
-                {user?.city_name || 'My City'}
-              </span>
-            ) : (
               <select
                 className="portal-select"
                 value={activeCityId}
@@ -377,7 +362,6 @@ export function CityAvailabilityView() {
                   </option>
                 ))}
               </select>
-            )}
           </div>
 
           <div className="portal-search-box">

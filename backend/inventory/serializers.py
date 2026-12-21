@@ -11,6 +11,7 @@ from .services import INDIA_STOCK_ID, InsufficientStockError, apply_stock_moveme
 
 
 class StockBalanceSerializer(serializers.ModelSerializer):
+    city_name = serializers.CharField(source="city.name", read_only=True)
     variant_sku = serializers.CharField(source="variant.sku", read_only=True)
     product_name = serializers.CharField(source="variant.product.name", read_only=True)
     product_category = serializers.CharField(source="variant.product.category.name", read_only=True)
@@ -22,6 +23,7 @@ class StockBalanceSerializer(serializers.ModelSerializer):
         fields = (
             "id",
             "city",
+            "city_name",
             "variant",
             "variant_sku",
             "product_name",
@@ -98,9 +100,9 @@ class StockMovementCreateSerializer(serializers.Serializer):
             attrs["city"] = india_stock_city()
         elif actor.role == "ADMIN":
             if actor.city_id:
-                if city and city.pk != actor.city_id:
-                    raise PermissionDenied("Admins can only adjust stock in their own city.")
-                attrs["city"] = City.objects.get(pk=actor.city_id)
+                if city and not actor.manages_city(city.pk):
+                    raise PermissionDenied("Admins can only adjust stock in their own state.")
+                attrs["city"] = city or actor.city
             elif not city:
                 raise serializers.ValidationError({"city": "City is required for this stock movement."})
         elif not city:

@@ -46,7 +46,7 @@ def schools_for_user(user) -> QuerySet[School]:
     if user.role == "BOSS" or getattr(user, "is_superuser", False):
         return qs
     if user.role == "ADMIN":
-        return qs.filter(city_id=user.city_id)
+        return qs.filter(city_id__in=user.state_city_ids)
     if user.role in ("SCHOOL_ADMIN", "TEACHER"):
         return qs.filter(id=user.school_id)
     return qs.none()

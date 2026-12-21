@@ -56,7 +56,7 @@ def _get_student_for(user, student_id) -> Student:
     role = getattr(user, "role", None)
     if role == "BOSS" or getattr(user, "is_superuser", False):
         return student
-    if role == "ADMIN" and user.city_id and user.city_id == student.city_id:
+    if role == "ADMIN" and user.city_id and user.manages_city(student.city_id):
         return student
     if role == "TEACHER" and getattr(user, "all_schools_access", False):
         return student

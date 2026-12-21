@@ -522,6 +522,8 @@ function panelArgs(route, p) {
 }
 
 async function panelToSupabase(request, env, url) {
+  // Django enforces state boundaries and role-specific commission visibility.
+  if (['/api/panel/dashboard/', '/api/panel/commission/', '/api/panel/schools/', '/api/panel/city-daily-sales/'].includes(url.pathname)) return null;
   if (request.method !== 'GET' || !env.STORE_EDGE_SECRET) return null;
   const route = PANEL_ROUTES[url.pathname];
   if (!route || bearerAlg(request) !== 'ES256') return null;

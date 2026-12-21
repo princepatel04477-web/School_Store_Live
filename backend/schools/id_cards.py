@@ -196,7 +196,7 @@ class IdCardRequestViewSet(viewsets.ReadOnlyModelViewSet):
             pass
         elif user.role == "ADMIN":
             if user.city_id:
-                qs = qs.filter(city_id=user.city_id)
+                qs = qs.filter(city_id__in=user.state_city_ids)
         elif user.role == "TEACHER" and getattr(user, "all_schools_access", False):
             pass
         elif user.role == "TEACHER" and getattr(user, "branch_id", None):

@@ -14,7 +14,7 @@ export interface PanelNavItem {
 }
 
 /**
- * The frame every staff panel (boss, city admin, school admin) sits in:
+ * The frame every staff panel (boss, state admin, school admin) sits in:
  * a navy top bar like the store's, a sidebar of sections on wide screens,
  * and a row of tabs under the bar on phones.
  */
@@ -27,7 +27,7 @@ export function PanelShell({
   className,
 }: {
   base: string;
-  /** Short role name shown next to the logo, e.g. "City Admin Panel". */
+  /** Short role name shown next to the logo, e.g. "State Admin Panel". */
   role: string;
   /** What this panel is looking at: a city, a school, or a school picker. */
   context?: ReactNode;

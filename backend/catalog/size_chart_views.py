@@ -19,7 +19,7 @@ Admin panels (Prompt 20):
     POST   /api/size-charts/copy/?school=...             one chart for many items
 
 A School Admin works on their own school's products only. An Admin works on
-the schools in their city. Boss picks a school, or `generic` for the shared
+the schools in their state. Boss picks a school, or `generic` for the shared
 products that have no school.
 """
 
@@ -95,8 +95,8 @@ def resolve_chart_scope(request, required: bool = True) -> tuple[bool, School | 
         school = None
     if school is None:
         raise ValidationError({"school": "School not found."})
-    if user.role == "ADMIN" and school.city_id != user.city_id:
-        raise PermissionDenied("You can only manage size charts for schools in your city.")
+    if user.role == "ADMIN" and not user.manages_city(school.city_id):
+        raise PermissionDenied("You can only manage size charts for schools in your state.")
     return True, school
 
 
@@ -234,8 +234,8 @@ class SizeChartViewSet(viewsets.ViewSet):
         user = self.request.user
         if user.role == "SCHOOL_ADMIN" and variant.product.school_id != user.school_id:
             raise PermissionDenied("You can only manage size charts for your own school.")
-        if user.role == "ADMIN" and (product_school is None or product_school.city_id != user.city_id):
-            raise PermissionDenied("You can only manage size charts for schools in your city.")
+        if user.role == "ADMIN" and (product_school is None or not user.manages_city(product_school.city_id)):
+            raise PermissionDenied("You can only manage size charts for schools in your state.")
         return variant
 
     def list(self, request):

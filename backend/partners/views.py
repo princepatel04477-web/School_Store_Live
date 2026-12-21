@@ -4,6 +4,7 @@ from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Q, Sum
+from common.permissions import CommissionAccess, can_view_commissions
 from django.http import HttpResponse
 from django.utils import timezone
 from rest_framework import permissions, serializers, status, viewsets
@@ -56,15 +57,15 @@ def _require_boss_or_admin(user):
         return
     if user.role == User.Role.ADMIN and user.city_id:
         return
-    raise PermissionDenied("Only Boss or city-assigned Admins may manage school partner accounts.")
+    raise PermissionDenied("Only Boss or State Admins may manage school partner accounts.")
 
 
 def _check_school_scope(actor, school: School):
     if _is_boss(actor):
         return
     if actor.role == User.Role.ADMIN:
-        if not actor.city_id or school.city_id != actor.city_id:
-            raise PermissionDenied("Admins can only manage schools in their own city.")
+        if not actor.city_id or not actor.manages_city(school.city_id):
+            raise PermissionDenied("Admins can only manage schools in their own state.")
         return
     if actor.role == User.Role.SCHOOL_PARTNER:
         profile = getattr(actor, "partner_profile", None)
@@ -299,7 +300,7 @@ class PartnerAccountViewSet(viewsets.ModelViewSet):
         _require_boss_or_admin(user)
         qs = SchoolPartnerProfile.objects.select_related("user", "user__city", "school", "school__city").order_by("-created_at")
         if not _is_boss(user):
-            qs = qs.filter(Q(user__city_id=user.city_id) | Q(school__city_id=user.city_id))
+            qs = qs.filter(Q(user__city_id__in=user.state_city_ids) | Q(school__city_id__in=user.state_city_ids))
 
         params = self.request.query_params
         if params.get("school"):
@@ -346,8 +347,8 @@ class PartnerAccountViewSet(viewsets.ModelViewSet):
             raise serializers.ValidationError({"branch": "Choose a campus in the selected school and city."})
         if not _is_boss(request.user):
             _check_school_scope(request.user, school)
-            if target_city and target_city.id != request.user.city_id:
-                raise PermissionDenied("Admins can only create accounts in their own city.")
+            if target_city and not request.user.manages_city(target_city.id):
+                raise PermissionDenied("Admins can only create accounts in their own state.")
 
         login_id = data.get("username") or SchoolPartnerProfile.generate_login_id(school)
         temp_password = generate_temporary_password(12)
@@ -522,6 +523,24 @@ class PartnerChangePasswordView(APIView):
 # School Partner Dashboard, Analytics & Exports
 # --------------------------------------------------------------------------- #
 
+def _sales_response(request, data):
+    if can_view_commissions(request.user):
+        return Response(data)
+
+    def sales_only(value):
+        if isinstance(value, list):
+            return [sales_only(item) for item in value]
+        if isinstance(value, dict):
+            return {
+                key: sales_only(item) for key, item in value.items()
+                if "commission" not in key and "settlement" not in key
+                and key != "period_refund_adjustments_paise"
+            }
+        return value
+
+    return Response(sales_only(data))
+
+
 class PartnerDashboardView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
@@ -535,7 +554,7 @@ class PartnerDashboardView(APIView):
         )
         summary = get_school_dashboard_summary(school, d_from, d_to, branch_id=branch_id)
         summary["period"]["preset"] = preset
-        return Response(summary)
+        return _sales_response(request, summary)
 
 
 class PartnerAnalyticsView(APIView):
@@ -550,7 +569,7 @@ class PartnerAnalyticsView(APIView):
             request.query_params.get("date_to"),
         )
         products = get_product_wise_sales(school.id, d_from, d_to, branch_id=branch_id)
-        return Response({
+        return _sales_response(request, {
             "period": {"date_from": d_from.isoformat(), "date_to": d_to.isoformat(), "preset": preset},
             "trend": get_sales_trend(school.id, d_from, d_to, branch_id=branch_id),
             "products": products,
@@ -561,7 +580,7 @@ class PartnerAnalyticsView(APIView):
 
 
 class PartnerMyCommissionView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [CommissionAccess]
 
     def get(self, request):
         school = _resolve_authorized_school(request, request.query_params.get("school"))
@@ -644,6 +663,10 @@ class PartnerReportDownloadView(APIView):
 
         period_label = f"{d_from.isoformat()} to {d_to.isoformat()}"
         totals_row = None
+
+        financial = can_view_commissions(request.user)
+        if not financial and report_type in ("commission", "settlements"):
+            raise PermissionDenied("Commission reports require an admin or boss account.")
 
         if report_type == "products":
             title = "Product-Wise Sales Report"
@@ -768,6 +791,19 @@ class PartnerReportDownloadView(APIView):
                 ["Pending Commission Balance", format_inr_paise(kpis["pending_commission_paise"])],
             ]
 
+        if not financial:
+            if report_type in ("products", "classes"):
+                index = columns.index("Commission")
+                columns.pop(index)
+                for row in rows:
+                    row.pop(index)
+                if totals_row:
+                    totals_row.pop(index)
+            else:
+                rows = [row for row in rows if row[0] in (
+                    "Uniforms Sold (units)", "Total Orders", "Total Net Sales",
+                )]
+
         filename_base = f"{school.code.lower()}-{report_type}-{d_from.isoformat()}-to-{d_to.isoformat()}"
         if fmt == "csv":
             content = build_csv_bytes(columns, rows + ([totals_row] if totals_row else []))
@@ -810,6 +846,7 @@ class PartnerReportDownloadView(APIView):
 # --------------------------------------------------------------------------- #
 
 class CommissionRuleViewSet(viewsets.ModelViewSet):
+    permission_classes = [CommissionAccess]
     serializer_class = CommissionRuleSerializer
 
     def get_queryset(self):
@@ -820,14 +857,7 @@ class CommissionRuleViewSet(viewsets.ModelViewSet):
         if _is_boss(user):
             pass
         elif user.role == User.Role.ADMIN and user.city_id:
-            qs = qs.filter(school__city_id=user.city_id)
-        elif user.role == User.Role.SCHOOL_PARTNER:
-            if user.branch_id or user.must_change_password:
-                return qs.none()
-            profile = getattr(user, "partner_profile", None)
-            if not profile:
-                return qs.none()
-            qs = qs.filter(school_id=profile.school_id)
+            qs = qs.filter(school__city_id__in=user.state_city_ids)
         else:
             raise PermissionDenied("You do not have permission to view commission rules.")
 
@@ -887,6 +917,7 @@ class CommissionRuleViewSet(viewsets.ModelViewSet):
 
 
 class SettlementViewSet(viewsets.ModelViewSet):
+    permission_classes = [CommissionAccess]
     serializer_class = SettlementSerializer
     http_method_names = ["get", "post", "head", "options"]
 
@@ -898,14 +929,7 @@ class SettlementViewSet(viewsets.ModelViewSet):
         if _is_boss(user):
             pass
         elif user.role == User.Role.ADMIN and user.city_id:
-            qs = qs.filter(school__city_id=user.city_id)
-        elif user.role == User.Role.SCHOOL_PARTNER:
-            if user.branch_id or user.must_change_password:
-                return qs.none()
-            profile = getattr(user, "partner_profile", None)
-            if not profile:
-                return qs.none()
-            qs = qs.filter(school_id=profile.school_id)
+            qs = qs.filter(school__city_id__in=user.state_city_ids)
         else:
             raise PermissionDenied("You do not have permission to view settlements.")
         school_id = self.request.query_params.get("school")
@@ -919,7 +943,7 @@ class SettlementViewSet(viewsets.ModelViewSet):
         _require_boss_or_admin(user)
         schools = School.objects.select_related("city").filter(active=True).order_by("name")
         if not _is_boss(user):
-            schools = schools.filter(city_id=user.city_id)
+            schools = schools.filter(city_id__in=user.state_city_ids)
 
         rows = []
         for s in schools:

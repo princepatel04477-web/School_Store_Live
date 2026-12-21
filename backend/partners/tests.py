@@ -28,7 +28,7 @@ class SchoolPartnerPortalTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.city1 = City.objects.create(name="Surat", code="SRT", state="Gujarat")
-        cls.city2 = City.objects.create(name="Ahmedabad", code="AMD", state="Gujarat")
+        cls.city2 = City.objects.create(name="Ahmedabad", code="AMD", state="Other test state")
         cls.school1 = School.objects.create(name="KV Surat", code="KVSRT", city=cls.city1)
         cls.school2 = School.objects.create(name="KV Ahmedabad", code="KVAMD", city=cls.city2)
         cls.grade, _ = Grade.objects.get_or_create(name="Class 5", defaults={"sort_order": 8})
@@ -106,7 +106,7 @@ class SchoolPartnerPortalTests(TestCase):
         self.assertTrue(data.get("temporary_password"))
         temp_pw = data["temporary_password"]
 
-        # Admin1 cannot create account for school2 (other city)
+        # Admin1 cannot create account for school2 (other state)
         denied = client.post(
             "/api/partners/accounts/",
             {"school": str(self.school2.id), "contact_person": "Other Principal"},
@@ -200,7 +200,7 @@ class SchoolPartnerPortalTests(TestCase):
         self.assertEqual(sum(e.commission_paise for e in rev), -5750)
 
         # Price-neutral size exchange creates 0 adjustment; price-changing creates delta
-        o1_item = o1.items.first()
+        o1_item = o1.items.get(variant=self.var_shirt)
         self.assertIsNone(record_exchange_adjustment(o1, o1_item, old_amount_paise=50000, new_amount_paise=50000, exchange_tag="same"))
         adj = record_exchange_adjustment(o1, o1_item, old_amount_paise=50000, new_amount_paise=60000, exchange_tag="up100")
         self.assertIsNotNone(adj)

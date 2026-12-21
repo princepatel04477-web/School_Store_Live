@@ -81,7 +81,7 @@ class ManagedUserWriteSerializer(serializers.ModelSerializer):
     """
     Prompt 3 Requirement 6:
     - Boss creates Admins (and can create any role).
-    - Admins create School Admin logins for schools in their city.
+    - Admins create School Admin logins for schools in their state.
     - School Admins create Teacher logins for their own school.
     """
 
@@ -176,9 +176,9 @@ class ManagedUserWriteSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     {"school": "School is required."}
                 )
-            if actor.city_id and target_school.city_id != actor.city_id:
+            if actor.city_id and not actor.manages_city(target_school.city_id):
                 raise PermissionDenied(
-                    "Admins can only create staff for schools in their own city."
+                    "Admins can only create staff for schools in their own state."
                 )
             attrs["city"] = target_branch.city if target_branch else target_school.city
             return attrs
@@ -348,8 +348,9 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
                 attrs[self.username_field] = user.username
 
         data = super().validate(attrs)
+        if self.user.teacher_profile_pending:
+            raise PermissionDenied("Use Teacher login to finish your profile.")
         if self.user.role == User.Role.SCHOOL_PARTNER:
-            from rest_framework.exceptions import PermissionDenied
             profile = getattr(self.user, "partner_profile", None)
             if not profile or profile.is_temp_password_expired():
                 raise PermissionDenied("Contact your administrator to reset your partner login.")
@@ -366,7 +367,7 @@ def with_supabase_access(data: dict, user: User, password: str) -> None:
     """
     from . import supabase_auth
 
-    if not supabase_auth.enabled() or not password:
+    if user.role == User.Role.ADMIN or not supabase_auth.enabled() or not password:
         return
     try:
         session = supabase_auth.password_session(user, password)

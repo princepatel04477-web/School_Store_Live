@@ -4,17 +4,22 @@ from rest_framework_simplejwt.views import TokenRefreshView
 from .serializers import RevocationAwareTokenRefreshSerializer
 from .views import (
     CustomTokenObtainPairView,
-    MeView,
+    MeView, PasswordSetupConfirmView,
     OTPLoginView,
     ParentRegistrationView,
     SendOTPView,
     UserViewSet,
 )
 
+from .teacher_access import TeacherLogin, TeacherOffice
+
 router = DefaultRouter()
 router.register("users", UserViewSet, basename="user")
 
 urlpatterns = [
+    path("password-setup/confirm/", PasswordSetupConfirmView.as_view()),
+    path("teacher-login/", TeacherLogin.as_view()),
+    path("teacher-office/", TeacherOffice.as_view()),
     path("token/", CustomTokenObtainPairView.as_view(), name="token_obtain_pair"),
     path(
         "token/refresh/",

@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { portalApi, type PortalProduct, type ProductCityPrice } from '../../api';
+import { portalApi, allPages, type PortalProduct, type ProductCityPrice } from '../../api';
 import { useAuth } from '../../auth';
 import { Search, Plus, X, Package, Receipt, RefreshCw, Check } from '../ui/icons';
 
@@ -8,7 +8,6 @@ export function CityPricingView() {
   const queryClient = useQueryClient();
   const { user } = useAuth();
 
-  const isCityAdmin = user?.role === 'ADMIN' && Boolean(user?.city);
   const [selectedCityId, setSelectedCityId] = useState<string>(user?.city || '');
   const [selectedSchoolId, setSelectedSchoolId] = useState<string>('');
   const [search, setSearch] = useState('');
@@ -24,12 +23,12 @@ export function CityPricingView() {
   // 1. Fetch Cities
   const { data: citiesData } = useQuery({
     queryKey: ['portal-cities'],
-    queryFn: () => portalApi.cities(),
+    queryFn: () => allPages(portalApi.cities, { page_size: '200' }),
   });
   const cities = citiesData?.results ?? [];
 
   // Active City ID
-  const activeCityId = selectedCityId || (isCityAdmin ? user?.city || '' : cities[0]?.id || '');
+  const activeCityId = selectedCityId || (cities[0]?.id || '');
   const activeCity = cities.find((c) => c.id === activeCityId);
 
   // 2. Fetch Schools
@@ -179,7 +178,6 @@ export function CityPricingView() {
             id="price-city-select"
             value={activeCityId}
             onChange={(e) => setSelectedCityId(e.target.value)}
-            disabled={isCityAdmin}
             className="portal-input"
           >
             {cities.map((c) => (

@@ -397,6 +397,7 @@ class PublicCatalogTests(TestCase):
         sort_orders = [g["sort_order"] for g in grades]
         self.assertEqual(sort_orders, list(range(1, 16)))
 
+    @override_settings(INDIA_STOCK=False)  # seed_data stocks these variants by city
     def test_cart_can_hold_items_from_four_categories_in_one_order(self):
         from orders.models import Order, OrderItem
         from accounts.models import User
@@ -462,6 +463,7 @@ class PublicCatalogTests(TestCase):
         self.assertIn("Uniform Accessories", categories)
         self.assertIn("Stationery", categories)
 
+    @override_settings(INDIA_STOCK=False)  # seed_data stocks these variants by city
     def test_teacher_order_on_behalf_uses_student_scope(self):
         from accounts.models import User
         from accounts.serializers import build_tokens_for_user
@@ -618,6 +620,7 @@ class StudentCatalogueTests(TestCase):
         )
         self.assertEqual(res.status_code, 404)
 
+    @override_settings(INDIA_STOCK=False)  # seed_data stocks these variants by city
     def test_stock_flags_are_fresh_even_when_catalogue_is_cached(self):
         variant = ProductVariant.objects.get(sku="SHOE-BLK-UK2")
 

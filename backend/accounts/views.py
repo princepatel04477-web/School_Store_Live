@@ -1,3 +1,5 @@
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 import secrets
 from django.conf import settings
 from django.core.cache import cache
@@ -14,7 +16,7 @@ from common.permissions import RoleScopedPermission
 from common.phone import normalize_in_mobile
 from common.scoping import ScopedQuerysetMixin
 from . import sms
-from .models import User
+from .models import User, PasswordSetupToken
 from .serializers import (
     CustomTokenObtainPairSerializer,
     ManagedUserWriteSerializer,
@@ -234,7 +236,7 @@ class UserViewSet(ScopedQuerysetMixin, viewsets.ModelViewSet):
     """
     Role-scoped User management ViewSet.
     - Boss sees all users and creates Admins (or any role).
-    - Admin sees users in their city (`WHERE city_id = user.city_id`) and creates School Admins in their city.
+    - Admin sees users in their state (`WHERE city_id = user.city_id`) and creates School Admins in their state.
     - School Admin sees users in their school (`WHERE school_id = user.school_id`) and creates Teachers in their school.
     - Teacher & Parent see only their own user row (`WHERE id = user.id`) and cannot create/modify staff accounts.
     """
@@ -315,8 +317,8 @@ class UserViewSet(ScopedQuerysetMixin, viewsets.ModelViewSet):
         if actor.role == User.Role.BOSS or getattr(actor, "is_superuser", False):
             pass
         elif actor.role == User.Role.ADMIN:
-            if target_user.city_id != actor.city_id or target_user.role != User.Role.SCHOOL_ADMIN:
-                raise PermissionDenied("Admins can only reset passwords for School Admins in their city.")
+            if not actor.manages_city(target_user.city_id) or target_user.role != User.Role.SCHOOL_ADMIN:
+                raise PermissionDenied("Admins can only reset passwords for School Admins in their state.")
         elif actor.role == User.Role.SCHOOL_ADMIN:
             if target_user.school_id != actor.school_id or target_user.role != User.Role.TEACHER:
                 raise PermissionDenied("School Admins can only reset passwords for Teachers in their school.")
@@ -378,8 +380,8 @@ class UserViewSet(ScopedQuerysetMixin, viewsets.ModelViewSet):
         if actor.role == User.Role.BOSS or getattr(actor, "is_superuser", False):
             pass
         elif actor.role == User.Role.ADMIN:
-            if actor.city_id and target_user.city_id != actor.city_id:
-                raise PermissionDenied("Admins can only regenerate passwords for teachers in their city.")
+            if not actor.city_id or not actor.manages_city(target_user.city_id):
+                raise PermissionDenied("Admins can only issue reset links for teachers in their state.")
         elif actor.role == User.Role.SCHOOL_ADMIN:
             if target_user.school_id != actor.school_id:
                 raise PermissionDenied("School Admins can only regenerate passwords for teachers in their school.")
@@ -402,3 +404,38 @@ class UserViewSet(ScopedQuerysetMixin, viewsets.ModelViewSet):
             "username": target_user.username,
             "issued_password": new_pin,
         })
+
+
+class PasswordSetupConfirmView(APIView):
+    """Redeem a single-use staff invite or password-reset token and set a new password."""
+
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [LoginRateThrottle]
+
+    def post(self, request):
+        raw_token = str(request.data.get("token") or "").strip()
+        new_password = str(request.data.get("password") or "")
+        if not raw_token or not new_password:
+            return Response(
+                {"detail": "Both token and new password are required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            validate_password(new_password)
+        except DjangoValidationError as exc:
+            return Response(
+                {"password": list(exc.messages)},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        user = PasswordSetupToken.redeem(raw_token, new_password)
+        if user is None:
+            return Response(
+                {"detail": "This setup link is invalid or has expired."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        revoke_sessions(user.id)
+        return Response(
+            {"detail": "Password updated successfully. You can now sign in.", "username": user.username},
+            status=status.HTTP_200_OK,
+        )

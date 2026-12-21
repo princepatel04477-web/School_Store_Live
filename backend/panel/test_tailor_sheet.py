@@ -46,7 +46,7 @@ class TailorSheetTests(TestCase):
     def setUpTestData(cls):
         rng = random.Random(25)
         cls.surat = City.objects.create(name="Surat T", code="SURT")
-        cls.far = City.objects.create(name="Far T", code="FART")
+        cls.far = City.objects.create(name="Far T", code="FART", state="Other test state")
         # Names chosen so A-Z order differs from creation order.
         cls.schools = [
             School.objects.create(city=cls.surat, name=name, code=f"T{i}")

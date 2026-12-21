@@ -52,7 +52,7 @@ def build_export(self, job_id: str) -> dict:
             from .tailor_sheet import TailorFilters, tailor_orders_qs, write_tailor_workbook
 
             filters = TailorFilters.from_params(job.filters or {})
-            write_tailor_workbook(job, tailor_orders_qs(filters, city_id=job.city_id))
+            write_tailor_workbook(job, tailor_orders_qs(filters, city_id=job.city_id, state_scope=True))
             rows = None
         elif job.job_type == ExportJob.JobType.STUDENTS:
             from schools.models import Student

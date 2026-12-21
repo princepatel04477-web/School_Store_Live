@@ -1,5 +1,5 @@
 from django.core.management import call_command
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from accounts.models import User
@@ -16,6 +16,7 @@ from .services import (
 )
 
 
+@override_settings(INDIA_STOCK=False)
 class CityStockTests(TestCase):
     @classmethod
     def setUpTestData(cls):
@@ -41,13 +42,13 @@ class CityStockTests(TestCase):
         self.assertEqual(ahmedabad_balance.stock_quantity, 400)
         self.assertNotEqual(surat_balance.pk, ahmedabad_balance.pk)
 
-    def test_city_admin_only_sees_their_stock_balances(self):
+    def test_state_admin_sees_both_cities_stock_balances(self):
         response = self.jwt_client(self.admin_surat).get("/api/stock-balances/")
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.data["results"])
         self.assertEqual(
             {str(row["city"]) for row in response.data["results"]},
-            {str(self.surat.pk)},
+            {str(self.surat.pk), str(self.ahmedabad.pk)},
         )
 
     def test_teacher_order_debits_school_city_and_records_payer_and_placer(self):

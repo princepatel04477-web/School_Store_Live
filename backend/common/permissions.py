@@ -9,6 +9,15 @@ from rest_framework import permissions
 ALL_ROLES = ("BOSS", "ADMIN", "SCHOOL_ADMIN", "TEACHER", "PARENT")
 
 
+def can_view_commissions(user):
+    return bool(user and user.is_authenticated and user.role in ("ADMIN", "BOSS"))
+
+
+class CommissionAccess(permissions.BasePermission):
+    def has_permission(self, request, view):
+        return can_view_commissions(request.user)
+
+
 class IsBoss(permissions.BasePermission):
     def has_permission(self, request, view):
         user = request.user
@@ -123,7 +132,7 @@ class RoleScopedPermission(permissions.BasePermission):
             obj_city = getattr(obj, city_field, None)
             if include_null and obj_city is None:
                 return True
-            return bool(user.city_id and obj_city == user.city_id)
+            return user.manages_city(obj_city)
 
         if user.role in ("SCHOOL_ADMIN", "TEACHER"):
             # A teacher given every school has no school of their own; the scoped

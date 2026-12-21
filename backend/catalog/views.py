@@ -120,10 +120,10 @@ class ProductViewSet(
             raise PermissionDenied("Only Boss and City Admins can upload product photos.")
 
         if user.role == "ADMIN" and user.city_id:
-            if product.city_id and product.city_id != user.city_id:
-                raise PermissionDenied("Admins can only manage products for their own city.")
-            if product.school and product.school.city_id and product.school.city_id != user.city_id:
-                raise PermissionDenied("Admins can only manage products for schools in their own city.")
+            if product.city_id and not user.manages_city(product.city_id):
+                raise PermissionDenied("Admins can only manage products for their own state.")
+            if product.school and product.school.city_id and not user.manages_city(product.school.city_id):
+                raise PermissionDenied("Admins can only manage products for schools in their own state.")
 
         upload_file = (
             request.FILES.get("photo")
@@ -216,10 +216,10 @@ class ProductViewSet(
     def perform_destroy(self, instance):
         user = self.request.user
         if getattr(user, "role", None) == "ADMIN" and user.city_id:
-            if instance.city_id and instance.city_id != user.city_id:
-                raise PermissionDenied("Admins can only delete products for their own city.")
-            if instance.school and instance.school.city_id and instance.school.city_id != user.city_id:
-                raise PermissionDenied("Admins can only delete products for schools in their own city.")
+            if instance.city_id and not user.manages_city(instance.city_id):
+                raise PermissionDenied("Admins can only delete products for their own state.")
+            if instance.school and instance.school.city_id and not user.manages_city(instance.school.city_id):
+                raise PermissionDenied("Admins can only delete products for schools in their own state.")
 
         if self.request.query_params.get("permanent") == "true":
             try:
@@ -298,8 +298,8 @@ class ProductVariantViewSet(
     def perform_destroy(self, instance):
         user = self.request.user
         if getattr(user, "role", None) == "ADMIN" and user.city_id:
-            if instance.city_id and instance.city_id != user.city_id:
-                raise PermissionDenied("Admins can only delete variants for their own city.")
+            if instance.city_id and not user.manages_city(instance.city_id):
+                raise PermissionDenied("Admins can only delete variants for their own state.")
         instance.active = False
         instance.paused_by_school = False
         instance.save(update_fields=["active", "paused_by_school", "updated_at"])
@@ -414,7 +414,7 @@ class ProductCityPriceViewSet(viewsets.ModelViewSet):
         qs = super().get_queryset()
         user = self.request.user
         if getattr(user, "role", None) == "ADMIN" and user.city_id:
-            qs = qs.filter(city_id=user.city_id)
+            qs = qs.filter(city_id__in=user.state_city_ids)
 
         city = self.request.query_params.get("city")
         product = self.request.query_params.get("product")
@@ -431,8 +431,8 @@ class ProductCityPriceViewSet(viewsets.ModelViewSet):
         user = self.request.user
         city = serializer.validated_data.get("city")
         if getattr(user, "role", None) == "ADMIN" and user.city_id:
-            if city.id != user.city_id:
-                raise PermissionDenied("Admins can only set prices for their own city.")
+            if not user.manages_city(city.id):
+                raise PermissionDenied("Admins can only set prices for their own state.")
 
         # Upsert: if an override already exists for this (product, city), update it
         product = serializer.validated_data["product"]
@@ -452,16 +452,16 @@ class ProductCityPriceViewSet(viewsets.ModelViewSet):
     def perform_update(self, serializer):
         user = self.request.user
         if getattr(user, "role", None) == "ADMIN" and user.city_id:
-            if serializer.instance.city_id != user.city_id:
-                raise PermissionDenied("Admins can only update prices for their own city.")
+            if not user.manages_city(serializer.instance.city_id):
+                raise PermissionDenied("Admins can only update prices for their own state.")
         serializer.save()
         invalidate_catalog_cache()
 
     def perform_destroy(self, instance):
         user = self.request.user
         if getattr(user, "role", None) == "ADMIN" and user.city_id:
-            if instance.city_id != user.city_id:
-                raise PermissionDenied("Admins can only delete prices for their own city.")
+            if not user.manages_city(instance.city_id):
+                raise PermissionDenied("Admins can only delete prices for their own state.")
         instance.delete()
         invalidate_catalog_cache()
 

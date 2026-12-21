@@ -12,13 +12,13 @@ import { CHART_COLORS, ChartSkeleton, KpiSkeleton, LIVE, LiveStamp, OrdersStrip,
 const dayLabel = (iso: string) => longDate(iso);
 import { TailorSheetButton, TailorSheetCard } from '../components/admin/TailorSheetCard';
 import {
-  cityAdmin, money, num, relative,
+  allPages, portalApi, cityAdmin, money, num, relative,
   type CityDailySales, type CityOrderDetail, type CitySchool,
   type StockBalance, type StockMovement,
 } from '../api';
 
 /* ------------------------------------------------------------------ *
- * City Admin Navigation & Shell
+ * State Admin Navigation & Shell
  * ------------------------------------------------------------------ */
 const NAV: PanelNavItem[] = [
   { to: '', label: 'Daily Sales', icon: BarChart, end: true },
@@ -29,11 +29,11 @@ const NAV: PanelNavItem[] = [
   { to: '/portal', label: 'Uniform Portal', icon: Package },
 ];
 
-export default function CityAdmin() {
+export default function StateAdmin() {
   const { user } = useAuth();
 
   return (
-    <PanelShell base="/city" role="City Admin Panel" context={user?.city_name || 'My City'} nav={NAV}>
+    <PanelShell base="/state" role="State Admin Panel" context={user?.city_state || 'State operations'} nav={NAV}>
       <Routes>
         <Route index element={<CityDailySalesViewComponent />} />
         <Route path="inventory" element={<CityInventoryView />} />
@@ -50,6 +50,7 @@ export default function CityAdmin() {
  * 1. Daily Sales View (Requirement 2 & 6: indexed by (date, city), no cost/margin)
  * ------------------------------------------------------------------ */
 function CityDailySalesViewComponent() {
+  const selectedCity = new URLSearchParams(window.location.search).get('city') || undefined;
   // Local calendar day: toISOString is UTC, a day behind in India before 05:30
   const todayStr = useMemo(() => {
     const d = new Date();
@@ -58,8 +59,8 @@ function CityDailySalesViewComponent() {
   const [selectedDate, setSelectedDate] = useState<string>(todayStr);
 
   const { data, isLoading, error, refetch, isFetching, dataUpdatedAt } = useQuery({
-    queryKey: ['city-daily-sales', selectedDate],
-    queryFn: () => cityAdmin.dailySales(selectedDate),
+    queryKey: ['state-daily-sales', selectedCity, selectedDate],
+    queryFn: () => cityAdmin.dailySales(selectedDate, selectedCity),
     ...LIVE,
   });
   const trend = data?.trend ?? [];
@@ -69,9 +70,9 @@ function CityDailySalesViewComponent() {
     <div>
       <div className="page-head">
         <div>
-          <div className="eyebrow">CITY DASHBOARD · {data?.city?.name ?? 'CITY'}</div>
+          <div className="eyebrow">STATE DASHBOARD · {data?.city?.name ?? 'STATE'}</div>
           <h1>Daily sales</h1>
-          <p className="muted">Sales across every school in your city, from confirmed orders.</p>
+          <p className="muted">Sales across every school in your state, from confirmed orders.</p>
           <LiveStamp updatedAt={dataUpdatedAt} fetching={isFetching} onRefresh={() => refetch()} />
         </div>
         <div className="range-picker">
@@ -111,7 +112,7 @@ function CityDailySalesViewComponent() {
             <div className="stat">
               <span>UNITS SOLD</span>
               <strong>{num(data.totals.units)}</strong>
-              <small>Across every school in the city</small>
+              <small>Across every school in the state</small>
             </div>
           </div>
 
@@ -179,7 +180,7 @@ function CityDailySalesViewComponent() {
 function CityInventoryView() {
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<'ALL' | 'LOW'>('ALL');
-  const [selectedVariant, setSelectedVariant] = useState<{ id: string; sku: string; product_name: string } | null>(null);
+  const [selectedVariant, setSelectedVariant] = useState<{ id: string; city: string; sku: string; product_name: string } | null>(null);
   const [stockModal, setStockModal] = useState<{ variant: StockBalance; mode: 'STOCK_IN' | 'ADJUST' } | null>(null);
 
   // Balances query
@@ -211,7 +212,7 @@ function CityInventoryView() {
       <div className="page-head">
         <div>
           <div className="eyebrow">INVENTORY CONTROL</div>
-          <h1>City Stock &amp; Inventory</h1>
+          <h1>State Stock &amp; Inventory</h1>
           <p className="muted">Current on-hand stock per variant, stock-in forms, and audit trail.</p>
         </div>
         <div style={{ display: 'flex', gap: '8px' }}>
@@ -261,7 +262,7 @@ function CityInventoryView() {
                   <tr key={b.id}>
                     <td>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                        <b>{b.product_name}</b>
+                        <b>{b.product_name}</b><small>{b.city_name}</small>
                         {b.product_category && (
                           <span className="badge" style={{ fontSize: '10px', background: '#f0f4f1', color: '#275b4c' }}>
                             {b.product_category}
@@ -307,7 +308,7 @@ function CityInventoryView() {
                       </button>
                       <button
                         className="link-button"
-                        onClick={() => setSelectedVariant({ id: b.variant, sku: b.variant_sku, product_name: b.product_name })}
+                        onClick={() => setSelectedVariant({ id: b.variant, city: b.city, sku: b.variant_sku, product_name: b.product_name })}
                       >
                         History
                       </button>
@@ -375,7 +376,7 @@ function StockMovementModal({
 
   const mutation = useMutation({
     mutationFn: (body: { variant: string; quantity_change: number; reason: string }) =>
-      cityAdmin.addStockMovement(body),
+      cityAdmin.addStockMovement({...body, city: balance.city}),
     onSuccess: () => onSuccess(),
     onError: (err: any) => setErrorMsg(err.message || 'Failed to update stock.'),
   });
@@ -457,7 +458,7 @@ function VariantMovementHistoryModal({
   variant,
   onClose,
 }: {
-  variant: { id: string; sku: string; product_name: string };
+  variant: { id: string; city: string; sku: string; product_name: string };
   onClose: () => void;
 }) {
   const {
@@ -467,14 +468,14 @@ function VariantMovementHistoryModal({
     isFetchingNextPage,
     isLoading,
   } = useInfiniteQuery({
-    queryKey: ['variant-movements', variant.id],
+    queryKey: ['variant-movements', variant.id, variant.city],
     queryFn: ({ pageParam }) => {
       const p: Record<string, string> = {};
       if (pageParam) {
         const url = new URL(pageParam, window.location.origin);
         for (const [k, v] of url.searchParams.entries()) p[k] = v;
       }
-      return cityAdmin.stockMovements(variant.id, p);
+      return cityAdmin.stockMovements(variant.id, {...p, city: variant.city});
     },
     getNextPageParam: (last) => relative(last.next),
     initialPageParam: null as string | null,
@@ -1108,7 +1109,7 @@ function CitySchoolsView() {
 
   const { data, isLoading, refetch } = useQuery({
     queryKey: ['city-schools-management'],
-    queryFn: () => cityAdmin.schools(),
+    queryFn: () => allPages(cityAdmin.schools, { page_size: '200' }),
   });
   const schools = data?.results ?? [];
 
@@ -1122,9 +1123,9 @@ function CitySchoolsView() {
     <div>
       <div className="page-head">
         <div>
-          <div className="eyebrow">CITY DIRECTORY</div>
-          <h1>City Schools Management</h1>
-          <p className="muted">Manage schools in your city, activate/deactivate, and manage School Admin logins.</p>
+          <div className="eyebrow">STATE DIRECTORY</div>
+          <h1>Schools in your state</h1>
+          <p className="muted">Manage schools in your state, activate/deactivate, and manage School Admin logins.</p>
         </div>
         <button className="primary" style={{ width: 'auto' }} onClick={() => setAddSchoolModal(true)}>
           + Add New School
@@ -1149,7 +1150,7 @@ function CitySchoolsView() {
             </thead>
             <tbody>
               {schools.length === 0 && !isLoading ? (
-                <tr><td colSpan={5} className="muted" style={{ textAlign: 'center', padding: '32px' }}>No schools found in this city.</td></tr>
+                <tr><td colSpan={5} className="muted" style={{ textAlign: 'center', padding: '32px' }}>No schools found in this state.</td></tr>
               ) : (
                 schools.map((s) => (
                   <tr key={s.id}>
@@ -1238,6 +1239,8 @@ function AddSchoolModal({
   onClose: () => void;
   onSuccess: () => void;
 }) {
+  const [city, setCity] = useState('');
+  const cities = useQuery({ queryKey: ['state-school-cities'], queryFn: () => allPages(portalApi.cities, {page_size: '200'}) });
   const [name, setName] = useState<string>('');
   const [code, setCode] = useState<string>('');
   const [address, setAddress] = useState<string>('');
@@ -1252,6 +1255,7 @@ function AddSchoolModal({
   const mutation = useMutation({
     mutationFn: () =>
       cityAdmin.addSchool({
+        city,
         name,
         code,
         address,
@@ -1270,7 +1274,7 @@ function AddSchoolModal({
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <div className="card-head">
-          <h2>Add New School in City</h2>
+          <h2>Add school</h2>
           <button className="icon-btn" onClick={onClose} aria-label="Close"><X width={18} height={18} /></button>
         </div>
         <form
@@ -1283,6 +1287,13 @@ function AddSchoolModal({
         >
           {errorMsg && <div className="error">{errorMsg}</div>}
 
+          <label>
+            <span>City</span>
+            <select required value={city} onChange={e => setCity(e.target.value)}>
+              <option value="">Select city</option>
+              {cities.data?.results.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </label>
           <label>
             <span>School Name:</span>
             <input type="text" value={name} onChange={(e) => setName(e.target.value)} required placeholder="e.g. St. Xavier's High School" />
@@ -1533,10 +1544,10 @@ function ResetSchoolAdminPasswordModal({
 }
 
 /* ------------------------------------------------------------------ *
- * Size charts for the schools in this city (Prompt 20)
+ * Size charts for the schools in this state (Prompt 20)
  * ------------------------------------------------------------------ */
 function CitySizeChartsView() {
-  const { data, isLoading } = useQuery({ queryKey: ['city-schools-management'], queryFn: () => cityAdmin.schools() });
+  const { data, isLoading } = useQuery({ queryKey: ['city-schools-management'], queryFn: () => allPages(cityAdmin.schools, { page_size: '200' }) });
   const schools = data?.results ?? [];
   const [picked, setPicked] = useState('');
   const scope = picked || schools[0]?.id || '';
@@ -1558,7 +1569,7 @@ function CitySizeChartsView() {
           </select>
         )}
       </div>
-      {!isLoading && schools.length === 0 && <p className="muted">There are no schools in your city yet.</p>}
+      {!isLoading && schools.length === 0 && <p className="muted">There are no schools in your state yet.</p>}
       {scope && school && (
         <>
           <SizeChartImportCard key={scope} scope={scope} scopeName={school.code} />
