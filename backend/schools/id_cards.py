@@ -78,6 +78,12 @@ class CanSeeIdCardRequests(permissions.BasePermission):
 def _card_details(student: Student) -> dict:
     """What the card shows, copied when sent so later edits never change a sent request."""
     return {
+        "card_number": student.card_number or str(student.pk),
+        "father_name": student.father_name,
+        "mother_name": student.mother_name,
+        "father_mobile": student.father_mobile,
+        "mother_mobile": student.mother_mobile,
+        "remark": student.remark,
         "name": student.name,
         "gr_number": student.gr_number,
         "class_name": student.grade.name if student.grade_id else student.class_name,
@@ -129,7 +135,7 @@ class IdCardRequestSerializer(serializers.ModelSerializer):
             "status",
             "status_label",
             "office_note",
-            "student_count",
+            "student_count", "teacher_card",
             "created_at",
             "updated_at",
         )
@@ -147,9 +153,9 @@ class IdCardRequestDetailSerializer(IdCardRequestSerializer):
         user = self.context["request"].user
         office = _is_office(user)
         rows = []
-        for row in obj.students.select_related("student").order_by("details__class_name", "details__section", "details__name"):
+        for row in obj.students.defer("teacher_portrait").select_related("student").order_by("details__class_name", "details__section", "details__name"):
             student = row.student
-            photo_url = None
+            photo_url = f"/api/id-card-requests/{obj.pk}/portrait/" if obj.teacher_card else None
             if student is not None and student.photo:
                 stamp = int(student.updated_at.timestamp()) if student.updated_at else 0
                 base = f"/api/id-office/students/{student.pk}/photo/" if office else f"/api/students/{student.pk}/photo/"
@@ -179,6 +185,33 @@ class SetRequestStatusSerializer(serializers.Serializer):
     office_note = serializers.CharField(required=False, allow_blank=True, max_length=1000)
 
 
+class TeacherCardInput(serializers.Serializer):
+    school = serializers.UUIDField()
+    branch = serializers.UUIDField(required=False)
+    name = serializers.CharField(max_length=150)
+    designation = serializers.CharField(max_length=100)
+    employee_id = serializers.CharField(max_length=50, required=False, allow_blank=True)
+    phone = serializers.RegexField(r"^[0-9]{10}\Z")
+    blood_group = serializers.ChoiceField(choices=["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"], allow_blank=True, required=False)
+    remark = serializers.CharField(max_length=500, required=False, allow_blank=True)
+    photo = serializers.ImageField()
+
+    def validate_photo(self, photo):
+        from io import BytesIO
+        from PIL import Image, ImageOps
+
+        if photo.size > 5 * 1024 * 1024 or photo.image.width * photo.image.height > 16000000:
+            raise serializers.ValidationError("Choose a smaller portrait (5 MB, 16 MP maximum).")
+        try:
+            with Image.open(photo) as image:
+                image.thumbnail((900, 900))
+                output = BytesIO()
+                ImageOps.exif_transpose(image).convert("RGB").save(output, "JPEG", quality=85)
+                return output.getvalue()
+        except (OSError, ValueError):
+            raise serializers.ValidationError("Choose a valid portrait.")
+
+
 class IdCardRequestViewSet(viewsets.ReadOnlyModelViewSet):
     permission_classes = [CanSeeIdCardRequests]
     pagination_class = BoundedPageNumberPagination
@@ -206,7 +239,11 @@ class IdCardRequestViewSet(viewsets.ReadOnlyModelViewSet):
         else:
             return qs.none()
 
+        if not _is_office(user):
+            qs = qs.filter(Q(teacher_card=False) | Q(sent_by_id=user.id))
         params = self.request.query_params
+        if params.get("kind") == "teacher":
+            qs = qs.filter(teacher_card=True)
         if params.get("school"):
             qs = qs.filter(school_id=params["school"])
         if params.get("branch"):
@@ -217,6 +254,49 @@ class IdCardRequestViewSet(viewsets.ReadOnlyModelViewSet):
         if search:
             qs = qs.filter(Q(request_number__icontains=search) | Q(school__name__icontains=search))
         return qs
+
+    @action(detail=True, methods=["get"])
+    def portrait(self, request, pk=None):
+        batch = self.get_object()
+        if not batch.teacher_card:
+            raise NotFound()
+        row = get_object_or_404(batch.students, teacher_portrait__isnull=False)
+        return HttpResponse(bytes(row.teacher_portrait), content_type="image/jpeg",
+                            headers={"Cache-Control": "private, no-store"})
+
+    @action(detail=False, methods=["post"], url_path="teacher")
+    @transaction.atomic
+    def teacher(self, request):
+        user = request.user
+        if user.role != "TEACHER":
+            raise PermissionDenied("Sign in with your teacher account.")
+        form = TeacherCardInput(data=request.data)
+        form.is_valid(raise_exception=True)
+        data = dict(form.validated_data)
+        school_id = data.pop("school")
+        branch_id = data.pop("branch", None)
+        if not user.all_schools_access:
+            if str(school_id) != str(user.school_id) or (
+                user.branch_id and str(branch_id) != str(user.branch_id)
+            ):
+                raise PermissionDenied("Choose your assigned school and campus.")
+        school = get_object_or_404(School, pk=school_id)
+        if branch_id:
+            get_object_or_404(SchoolBranch, pk=branch_id, school=school)
+        # Serialize submissions from the same account, including double taps.
+        User.objects.select_for_update().get(pk=user.pk)
+        if IdCardRequest.objects.filter(teacher_card=True, sent_by_id=user.pk, school=school,
+                branch_id=branch_id, status__in=["NEW", "PRINTING"]).exists():
+            raise ValidationError({"detail": "Your teacher card is already with the ID office."})
+        batch = IdCardRequest.objects.create(
+            request_number=_new_request_number(), school=school, branch_id=branch_id,
+            city_id=school.city_id, sent_by_id=user.pk, sent_by_name=_display_name(user),
+            teacher_card=True, student_count=1,
+        )
+        portrait = data.pop("photo")
+        data.update(has_photo=True, card_number=f"T-{user.pk}")
+        IdCardRequestStudent.objects.create(request=batch, teacher_portrait=portrait, details=data)
+        return Response(IdCardRequestSerializer(batch).data, status=status.HTTP_201_CREATED)
 
     def create(self, request, *args, **kwargs):
         user = request.user
@@ -306,15 +386,19 @@ class IdCardRequestViewSet(viewsets.ReadOnlyModelViewSet):
         writer.writerow(["School", req.school.name, "Request", req.request_number, "Sent", timezone.localtime(req.created_at).strftime("%d %b %Y")])
         writer.writerow([])
         writer.writerow(["Name", "GR number", "Class", "Section", "Gender", "Date of birth", "Blood group",
-                         "Father or guardian", "Phone", "Address", "Photo"])
-        for row in req.students.order_by("details__class_name", "details__section", "details__name"):
+                         "Guardian", "Phone", "Address", "Photo", "Card type", "Unique ID",
+                         "Father", "Father mobile", "Mother", "Mother mobile", "Remark", "Designation", "Employee ID"])
+        for row in req.students.defer("teacher_portrait").order_by("details__class_name", "details__section", "details__name"):
             d = row.details or {}
-            writer.writerow([
+            values = [
                 d.get("name", ""), d.get("gr_number", ""), d.get("class_name", ""), d.get("section", ""),
                 d.get("gender", ""), d.get("date_of_birth", ""), d.get("blood_group", ""),
                 d.get("father_or_guardian_name", ""), d.get("phone", ""), d.get("address", ""),
-                "Yes" if d.get("has_photo") else "No",
-            ])
+                "Yes" if d.get("has_photo") else "No", "Teacher" if req.teacher_card else "Student",
+                *(d.get(key, "") for key in ("card_number", "father_name", "father_mobile",
+                  "mother_name", "mother_mobile", "remark", "designation", "employee_id")),
+            ]
+            writer.writerow(["'" + v if v.lstrip().startswith(("=", "+", "-", "@")) else v for v in values])
         return response
 
 

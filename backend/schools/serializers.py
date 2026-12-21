@@ -117,12 +117,22 @@ class SchoolSerializer(serializers.ModelSerializer):
 
 
 class StudentSerializer(serializers.ModelSerializer):
-    """
-    Student CRUD serializer (Prompt 4, requirements 1 & 2).
+    """School roster and staff-only ID card fields."""
 
-    Read:  name, GR number, class, section, gender (+ school / parent / status).
-    Write: name, GR number, class, section, gender, optional date of birth.
-    """
+    father_mobile = serializers.RegexField(r"^[0-9]{10}\Z", required=False, allow_blank=True)
+    mother_mobile = serializers.RegexField(r"^[0-9]{10}\Z", required=False, allow_blank=True)
+    government_proof_last4 = serializers.RegexField(r"^[0-9]{4}\Z", required=False, allow_blank=True)
+    card_number = serializers.RegexField(r"^[a-zA-Z0-9][a-zA-Z0-9/-]{0,31}\Z", required=False, allow_blank=True)
+
+    def get_fields(self):
+        fields = super().get_fields()
+        user = getattr(self.context.get("request"), "user", None)
+        if getattr(self.context.get("view"), "action", None) == "list":
+            fields.pop("government_proof_last4", None)
+        if getattr(user, "role", None) not in ("TEACHER", "SCHOOL_ADMIN", "BOSS", "ADMIN"):
+            for key in ("government_proof_last4", "remark", "father_mobile", "mother_mobile", "father_name", "mother_name"):
+                fields.pop(key, None)
+        return fields
 
     school_name = serializers.CharField(source="school.name", read_only=True)
     school_code = serializers.CharField(source="school.code", read_only=True)
@@ -165,6 +175,8 @@ class StudentSerializer(serializers.ModelSerializer):
             "photo_url",
             "photo_consent_at",
             "blood_group",
+            "father_name", "mother_name", "father_mobile", "mother_mobile",
+            "government_proof_last4", "remark", "card_number",
             "father_or_guardian_name",
             "address",
             "approval_status",
@@ -259,6 +271,13 @@ class StudentSerializer(serializers.ModelSerializer):
         # One indexed lookup on uniq_student_school_gr (no scan, no N+1).
         gr_number = attrs.get("gr_number") or getattr(self.instance, "gr_number", None)
         school_id = attrs.get("school_id") or getattr(school, "id", None)
+        if "card_number" in attrs:
+            attrs["card_number"] = attrs["card_number"].upper()
+        number = attrs.get("card_number", getattr(self.instance, "card_number", ""))
+        if number and school_id and Student.objects.filter(
+            school_id=school_id, card_number=number
+        ).exclude(pk=getattr(self.instance, "pk", None)).exists():
+            raise ValidationError({"card_number": "This ID is already used at this school."})
         if gr_number and school_id:
             duplicates = Student.objects.filter(
                 school_id=school_id, gr_number=gr_number

@@ -327,6 +327,13 @@ class Student(UUIDModel):
     )
     photo_consent_at = models.DateTimeField(null=True, blank=True)
     blood_group = models.CharField(max_length=10, blank=True, default="")
+    father_name = models.CharField(max_length=150, blank=True, default="")
+    mother_name = models.CharField(max_length=150, blank=True, default="")
+    father_mobile = models.CharField(max_length=10, blank=True, default="")
+    mother_mobile = models.CharField(max_length=10, blank=True, default="")
+    government_proof_last4 = models.CharField(max_length=4, blank=True, default="")
+    remark = models.CharField(max_length=500, blank=True, default="")
+    card_number = models.CharField(max_length=32, blank=True, default="")
     father_or_guardian_name = models.CharField(max_length=150, blank=True, default="")
     address = models.TextField(blank=True, default="")
     approval_status = models.CharField(
@@ -354,6 +361,10 @@ class Student(UUIDModel):
             models.UniqueConstraint(
                 fields=["school", "gr_number"],
                 name="uniq_student_school_gr",
+            ),
+            models.UniqueConstraint(
+                fields=["school", "card_number"], condition=~models.Q(card_number=""),
+                name="unique_school_card_number",
             ),
         ]
         indexes = [
@@ -598,6 +609,7 @@ class SchoolClass(UUIDModel):
 # puts the student back to "Not sent".
 ID_CARD_FIELDS = (
     "name", "gr_number", "grade_id", "class_name", "section", "gender", "date_of_birth",
+    "father_name", "mother_name", "father_mobile", "mother_mobile", "card_number", "remark",
     "blood_group", "father_or_guardian_name", "address", "roster_phone",
 )
 
@@ -641,6 +653,7 @@ class IdCardRequest(UUIDModel):
     note = models.TextField(blank=True, default="")
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.NEW)
     office_note = models.TextField(blank=True, default="")
+    teacher_card = models.BooleanField(default=False)
     student_count = models.PositiveIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -664,6 +677,8 @@ class IdCardRequestStudent(UUIDModel):
     student = models.ForeignKey(
         Student, on_delete=models.SET_NULL, null=True, blank=True, related_name="id_card_request_rows"
     )
+    # A teacher submission belongs to this request only, never to the student roster.
+    teacher_portrait = models.BinaryField(null=True, editable=False)
     details = models.JSONField(default=dict)
 
     class Meta:

@@ -314,3 +314,46 @@ class IdCardRequestTests(TestCase):
         user = User.objects.get(username="desk1")
         self.assertEqual(user.role, User.Role.ID_OFFICE)
         self.assertEqual(user.first_name, "ID desk")
+
+    def test_teacher_self_card_is_private_and_not_a_student(self):
+        route = "/api/id-card-requests/teacher/"
+        client = login(self.teacher)
+        data = dict(name="Ritu", designation="Science", phone="9000000000", school=str(self.school.pk))
+        count = Student.objects.count()
+        denied = login(self.other_teacher).post(route, {**data, "photo": jpeg()}, format="multipart")
+        self.assertEqual(denied.status_code, 403)
+        res = client.post(route, {**data, "photo": jpeg()}, format="multipart")
+        self.assertEqual(res.status_code, 201, res.data)
+        self.assertTrue(res.data["teacher_card"])
+        self.assertEqual(Student.objects.count(), count)
+        url = f"/api/id-card-requests/{res.data['id']}/"
+        office = login(self.office)
+        row = office.get(url).data["students"][0]
+        self.assertIsNone(row["student"])
+        self.assertEqual(row["details"]["designation"], "Science")
+        self.assertEqual(office.get(row["photo_url"]).status_code, 200)
+        peer = User.objects.create_user(username="peer", role="TEACHER", school=self.school)
+        self.assertEqual(login(peer).get(row["photo_url"]).status_code, 404)
+        self.assertContains(office.get(url + "csv/"), "Science")
+        self.assertEqual(client.post(route, {**data, "photo": jpeg()}, format="multipart").status_code, 400)
+
+    def test_student_contacts_and_proof(self):
+        teacher = login(self.teacher)
+        url = f"/api/students/{self.a.pk}/"
+        fields = dict(father_name="Raj", mother_name="Priya", father_mobile="9111111111",
+                      mother_mobile="9222222222", remark="Bus 4", card_number="s-123",
+                      government_proof_last4="0017")
+        saved = teacher.patch(url, fields, format="json")
+        self.assertEqual(saved.status_code, 200, saved.data)
+        self.assertEqual(saved.data["government_proof_last4"], "0017")
+        self.assertEqual(teacher.patch(url, {"government_proof_last4": "123456789012"}, format="json").status_code, 400)
+        other = teacher.patch(f"/api/students/{self.b.pk}/", {"card_number": "S-123"}, format="json")
+        self.assertEqual(other.status_code, 400)
+        req = self.send(teacher, self.a).data
+        details = req["students"][0]["details"]
+        self.assertEqual(details["mother_mobile"], "9222222222")
+        self.assertNotIn("government_proof_last4", details)
+        export = login(self.office).get(f"/api/id-card-requests/{req['id']}/csv/")
+        for value in ("Raj", "Priya", "Bus 4", "S-123", "9111111111", "9222222222"):
+            self.assertContains(export, value)
+        self.assertNotContains(export, "government_proof_last4")
