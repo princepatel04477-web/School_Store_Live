@@ -175,6 +175,27 @@ class IdCardRequestTests(TestCase):
         login(self.office).post(f"/api/id-card-requests/{old}/status/", {"status": "CANCELLED"}, format="json")
         self.assertEqual(self.status_of(teacher, self.a), "SENT")
 
+    def test_office_can_only_fill_missing_photo_for_active_submission(self):
+        teacher, office = login(self.teacher), login(self.office)
+        batch = self.send(teacher, self.a, self.b).data["id"]
+
+        def upload(client, student, consent="1"):
+            return client.post(f"/api/id-office/students/{student.pk}/photo/",
+                               {"request_id": batch, "photo": jpeg(), "consent": consent}, format="multipart")
+
+        self.assertEqual(upload(teacher, self.a).status_code, 403)
+        self.assertEqual(upload(office, self.outsider).status_code, 404)
+        self.assertEqual(upload(office, self.a, "").status_code, 400)
+        self.assertEqual(upload(office, self.a).status_code, 200)
+        self.a.refresh_from_db()
+        self.assertEqual(self.a.photo_consent_by_id, self.office.pk)
+        self.assertIsNotNone(self.a.id_card_sent_at)
+        self.assertTrue(self.a.id_card_request_rows.get().details["has_photo"])
+        self.assertEqual(upload(office, self.a).status_code, 400)
+        for state in ["DELIVERED", "CANCELLED"]:
+            IdCardRequest.objects.filter(pk=batch).update(status=state)
+            self.assertEqual(upload(office, self.b).status_code, 404)
+
     def test_office_gets_csv_and_photo_of_requested_student(self):
         teacher = login(self.teacher)
         teacher.post(f"/api/students/{self.a.id}/photo/", {"photo": jpeg(), "consent": "1"}, format="multipart")
