@@ -178,7 +178,7 @@ export default function SchoolPartnerLogin() {
                   type={showPassword ? 'text' : 'password'}
                   placeholder="Enter your password"
                   autoComplete="current-password"
-                  style={{ flex: 1 }}
+                  style={{ flex: 1, minWidth: 0 }}
                   required
                 />
                 <button
@@ -186,7 +186,7 @@ export default function SchoolPartnerLogin() {
                   className="secondary"
                   onClick={() => setShowPassword((v) => !v)}
                   aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  style={{ padding: '10px 12px' }}
+                  style={{ flex: '0 0 44px', width: 44, height: 44, display: 'grid', placeItems: 'center', padding: 0 }}
                 >
                   <Eye width={16} height={16} />
                 </button>
