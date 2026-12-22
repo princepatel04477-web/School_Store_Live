@@ -93,6 +93,12 @@ class School(UUIDModel):
     address = models.TextField(blank=True, default="")
     contact_email = models.EmailField(blank=True, default="")
     contact_phone = models.CharField(max_length=20, blank=True, default="")
+    id_card_notification_emails = models.TextField(
+        blank=True,
+        default="",
+        db_default="",
+        help_text="Comma or newline separated email addresses that receive ID card request confirmations.",
+    )
     udise_code = models.CharField(
         max_length=11,
         unique=True,
@@ -631,6 +637,99 @@ def card_values(student) -> tuple:
     return tuple(values)
 
 
+def template_artwork_path(instance, filename):
+    import uuid as _uuid
+    ext = (filename.rsplit(".", 1)[-1] if "." in filename else "png").lower()
+    if ext not in ("png", "jpg", "jpeg", "pdf"):
+        ext = "bin"
+    return f"id-templates/{instance.school_id}/{_uuid.uuid4().hex}.{ext}"
+
+
+def print_artifact_path(instance, filename):
+    import uuid as _uuid
+    return f"id-print-artifacts/{instance.school_id}/{_uuid.uuid4().hex}.pdf"
+
+
+def portrait_snapshot_path(instance, filename):
+    import uuid as _uuid
+    return f"id-portrait-snapshots/{instance.request_id}/{_uuid.uuid4().hex}.jpg"
+
+
+class IdCardTemplate(UUIDModel):
+    """Versioned, school-specific student or teacher ID card template."""
+
+    class CardType(models.TextChoices):
+        STUDENT = "STUDENT", "Student"
+        TEACHER = "TEACHER", "Teacher"
+
+    class Orientation(models.TextChoices):
+        PORTRAIT = "PORTRAIT", "Portrait"
+        LANDSCAPE = "LANDSCAPE", "Landscape"
+
+    class Status(models.TextChoices):
+        DRAFT = "DRAFT", "Draft"
+        ACTIVE = "ACTIVE", "Active"
+        ARCHIVED = "ARCHIVED", "Archived"
+
+    school = models.ForeignKey(School, on_delete=models.CASCADE, related_name="id_card_templates")
+    card_type = models.CharField(max_length=12, choices=CardType.choices, default=CardType.STUDENT)
+    name = models.CharField(max_length=120)
+    version = models.PositiveIntegerField(default=1)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.DRAFT)
+    is_active = models.BooleanField(default=False)
+    orientation = models.CharField(max_length=12, choices=Orientation.choices, default=Orientation.PORTRAIT)
+    width_mm = models.DecimalField(max_digits=6, decimal_places=2, default=53.98)
+    height_mm = models.DecimalField(max_digits=6, decimal_places=2, default=85.60)
+    bleed_mm = models.DecimalField(max_digits=4, decimal_places=2, default=2.00)
+    safe_margin_mm = models.DecimalField(max_digits=4, decimal_places=2, default=3.00)
+
+    front_artwork = models.FileField(upload_to=template_artwork_path, blank=True, default="")
+    front_content_type = models.CharField(max_length=60, blank=True, default="")
+    front_page = models.PositiveIntegerField(default=1)
+    front_page_count = models.PositiveIntegerField(default=1)
+    front_width_px = models.PositiveIntegerField(null=True, blank=True)
+    front_height_px = models.PositiveIntegerField(null=True, blank=True)
+
+    back_artwork = models.FileField(upload_to=template_artwork_path, blank=True, default="")
+    back_content_type = models.CharField(max_length=60, blank=True, default="")
+    back_page = models.PositiveIntegerField(default=1)
+    back_page_count = models.PositiveIntegerField(default=1)
+    back_width_px = models.PositiveIntegerField(null=True, blank=True)
+    back_height_px = models.PositiveIntegerField(null=True, blank=True)
+
+    layout = models.JSONField(default=dict)
+    notes = models.TextField(blank=True, default="")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    activated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    activated_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["school_id", "card_type", "-version"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["school", "card_type", "version"],
+                name="uniq_id_template_school_type_ver",
+            ),
+            models.UniqueConstraint(
+                fields=["school", "card_type"],
+                condition=Q(is_active=True),
+                name="uniq_active_id_template_per_school_type",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["school", "card_type", "is_active"], name="idx_idtpl_school_type_act"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.school.code} {self.card_type} v{self.version} ({self.name})"
+
+
 class IdCardRequest(UUIDModel):
     """A batch of students' ID cards a teacher sends to the ID office. No payment."""
 
@@ -640,12 +739,25 @@ class IdCardRequest(UUIDModel):
         DELIVERED = "DELIVERED", "Delivered"
         CANCELLED = "CANCELLED", "Cancelled"
 
+    class PrintStatus(models.TextChoices):
+        LEGACY = "LEGACY", "Legacy (no template pinned)"
+        INTAKE = "INTAKE", "Received, getting ready"
+        PENDING = "PENDING", "Pending generation"
+        GENERATING = "GENERATING", "Generating PDF"
+        READY = "READY", "Ready to print"
+        NEEDS_TEMPLATE = "NEEDS_TEMPLATE", "Missing template"
+        FAILED = "FAILED", "Generation failed"
+        PURGED = "PURGED", "Print file removed (photo privacy)"
+
     request_number = models.CharField(max_length=20, unique=True)
     school = models.ForeignKey(School, on_delete=models.CASCADE, related_name="id_card_requests")
     branch = models.ForeignKey(
         SchoolBranch, on_delete=models.SET_NULL, null=True, blank=True, related_name="id_card_requests"
     )
     city = models.ForeignKey(City, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    template = models.ForeignKey(
+        IdCardTemplate, on_delete=models.SET_NULL, null=True, blank=True, related_name="requests"
+    )
     sent_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
@@ -653,8 +765,30 @@ class IdCardRequest(UUIDModel):
     note = models.TextField(blank=True, default="")
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.NEW)
     office_note = models.TextField(blank=True, default="")
-    teacher_card = models.BooleanField(default=False)
+    status_changed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    status_changed_at = models.DateTimeField(null=True, blank=True)
+    # The db_default values below are for Supabase (supabase/store_idcards.sql), which inserts requests
+    # with plain SQL. A request that says nothing about printing starts as INTAKE, and the server then
+    # pins the template and photos and sends the emails (id_card_intake.py).
+    teacher_card = models.BooleanField(default=False, db_default=False)
     student_count = models.PositiveIntegerField(default=0)
+
+    print_status = models.CharField(
+        max_length=20, choices=PrintStatus.choices, default=PrintStatus.LEGACY, db_default=PrintStatus.INTAKE
+    )
+    print_error = models.TextField(blank=True, default="", db_default="")
+    print_artifact = models.FileField(upload_to=print_artifact_path, blank=True, default="", db_default="")
+    print_page_count = models.PositiveIntegerField(default=0, db_default=0)
+    print_generated_at = models.DateTimeField(null=True, blank=True)
+    print_version = models.PositiveIntegerField(default=0, db_default=0)
+    print_metadata = models.JSONField(default=dict, db_default=models.Value({}, models.JSONField()), blank=True)
+    # Claim held by the one worker that is generating; a result without it is dropped.
+    print_token = models.CharField(max_length=32, blank=True, default="", db_default="")
+    print_started_at = models.DateTimeField(null=True, blank=True)
+    print_attempts = models.PositiveIntegerField(default=0, db_default=0)
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -664,6 +798,7 @@ class IdCardRequest(UUIDModel):
             models.Index(fields=["school", "created_at"], name="idx_idreq_school_at"),
             models.Index(fields=["branch", "created_at"], name="idx_idreq_branch_at"),
             models.Index(fields=["status", "created_at"], name="idx_idreq_status_at"),
+            models.Index(fields=["print_status", "created_at"], name="idx_idreq_print_at"),
         ]
 
     def __str__(self) -> str:
@@ -671,7 +806,7 @@ class IdCardRequest(UUIDModel):
 
 
 class IdCardRequestStudent(UUIDModel):
-    """One child in a request, with a copy of the card details as they were when sent."""
+    """One child or teacher in a request, with a copy of the card details as they were when sent."""
 
     request = models.ForeignKey(IdCardRequest, on_delete=models.CASCADE, related_name="students")
     student = models.ForeignKey(
@@ -679,6 +814,11 @@ class IdCardRequestStudent(UUIDModel):
     )
     # A teacher submission belongs to this request only, never to the student roster.
     teacher_portrait = models.BinaryField(null=True, editable=False)
+    # Immutable private snapshot of the student portrait captured at submission time.
+    portrait_snapshot = models.FileField(upload_to=portrait_snapshot_path, blank=True, default="", db_default="")
+    # True when the photo was fixed at submission: the student's current photo is then never
+    # used as a stand-in, even if there is no snapshot. Older requests keep following it.
+    photo_pinned = models.BooleanField(default=False, db_default=False)
     details = models.JSONField(default=dict)
 
     class Meta:
@@ -686,3 +826,82 @@ class IdCardRequestStudent(UUIDModel):
             models.UniqueConstraint(fields=["request", "student"], name="uniq_idreq_student"),
         ]
         indexes = [models.Index(fields=["student"], name="idx_idreq_row_student")]
+
+
+class IdCardPrintArtifact(UUIDModel):
+    """One generated PDF of a request. Regenerating adds a version and never replaces one."""
+
+    request = models.ForeignKey(IdCardRequest, on_delete=models.CASCADE, related_name="print_versions")
+    version = models.PositiveIntegerField()
+    file = models.FileField(upload_to=print_artifact_path, blank=True, default="")
+    template = models.ForeignKey(IdCardTemplate, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    page_count = models.PositiveIntegerField(default=0)
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    printed_at = models.DateTimeField(null=True, blank=True)
+    # The file is deleted for photo privacy or retention; the row stays as the audit record.
+    purged_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-version"]
+        constraints = [
+            models.UniqueConstraint(fields=["request", "version"], name="uniq_idreq_print_version"),
+        ]
+
+
+class IdCardRequestStatusEvent(UUIDModel):
+    """Audit trail of every status change on an ID card request."""
+
+    request = models.ForeignKey(IdCardRequest, on_delete=models.CASCADE, related_name="status_events")
+    from_status = models.CharField(max_length=12, blank=True, default="")
+    to_status = models.CharField(max_length=12)
+    note = models.TextField(blank=True, default="")
+    changed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    changed_by_name = models.CharField(max_length=150, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["request", "created_at"], name="idx_idreq_evt_req_at")]
+
+
+class IdCardNotificationEvent(UUIDModel):
+    """Persistent outbox record for ID card request confirmation emails."""
+
+    class Status(models.TextChoices):
+        QUEUED = "QUEUED", "Queued"
+        SENDING = "SENDING", "Sending"
+        SENT = "SENT", "Sent"
+        FAILED = "FAILED", "Failed"
+        AMBIGUOUS = "AMBIGUOUS", "Delivery uncertain (check SMTP)"
+        SKIPPED = "SKIPPED", "Skipped"
+
+    class RecipientRole(models.TextChoices):
+        SCHOOL = "SCHOOL", "School"
+        TEACHER = "TEACHER", "Submitting teacher"
+        OFFICE = "OFFICE", "ID Office"
+
+    request = models.ForeignKey(IdCardRequest, on_delete=models.CASCADE, related_name="notifications")
+    event_key = models.CharField(max_length=340, unique=True)
+    recipient_email = models.EmailField()
+    recipient_role = models.CharField(max_length=12, choices=RecipientRole.choices, default=RecipientRole.SCHOOL)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.QUEUED)
+    attempts = models.PositiveIntegerField(default=0)
+    max_attempts = models.PositiveIntegerField(default=3)
+    last_error = models.TextField(blank=True, default="")
+    sent_at = models.DateTimeField(null=True, blank=True)
+    next_retry_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["status", "next_retry_at"], name="idx_idnotif_status_retry"),
+            models.Index(fields=["request", "status"], name="idx_idnotif_req_status"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.request.request_number} -> {self.recipient_email} [{self.status}]"

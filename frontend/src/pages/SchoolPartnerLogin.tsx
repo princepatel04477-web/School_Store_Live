@@ -83,7 +83,9 @@ export default function SchoolPartnerLogin() {
         const res = await partnersApi.changePassword(password, newPassword);
         await setStoredTokens({ access: res.access, refresh: res.refresh });
         setNeedsChange(false);
-        window.location.assign('/school/dashboard');
+        if (document.documentElement.dataset.mobile) {
+          (window as any).SchoolStoreSession?.postMessage('refresh');
+        } else window.location.assign('/school/dashboard');
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update password.');
@@ -214,7 +216,7 @@ export default function SchoolPartnerLogin() {
           </div>
         )}
 
-        <Link className="link-button" to="/">
+        <Link className="link-button" to={document.documentElement.dataset.mobile ? "/login" : "/"}>
           Back to main website
         </Link>
       </div>

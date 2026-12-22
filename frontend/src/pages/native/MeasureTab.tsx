@@ -15,6 +15,11 @@ export function MeasureTab() {
             onClose={() => setActiveFlow('none')}
             onSave={(fit) => {
               setActiveFlow('none');
+              if (document.documentElement.dataset.workspace === 'measure') {
+                window.dispatchEvent(new CustomEvent('schoolstore:fit', {detail: fit}));
+                setLastSaved('Saved for this visit. Close Measure to use these numbers on a product.');
+                return true;
+              }
               if (fit.shoulderCm) {
                 setLastSaved(`Saved! Shoulder width: ${fit.shoulderCm.toFixed(1)} cm`);
               }

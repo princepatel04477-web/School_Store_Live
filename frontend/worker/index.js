@@ -1343,6 +1343,7 @@ export default {
       if (sb) return sb;
     }
 
+    // supabase/store_idcards.sql keeps staff cards private and saves the extended student fields.
     if (url.pathname.startsWith('/api/id-card-requests/') || url.pathname.startsWith('/api/id-office/')) {
       const sb = await idcardsToSupabase(request, env, url, bodyBytes);
       if (sb) return sb;

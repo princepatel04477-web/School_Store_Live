@@ -2,19 +2,14 @@ import { formatINR } from '../utils/formatINR';
 import type { CartItem } from '../store/storeState';
 
 /**
- * Until orders are saved on the server, the parent sends the order to the store's
- * WhatsApp. The message is written for the person reading it at the store: everything
- * needed to call the parent back and pack the order, one fact per line.
+ * Guest WhatsApp hand-off: PII (student name, parent mobile, delivery address)
+ * is stored server-side behind a short-lived opaque reference code so it never
+ * appears in wa.me URL query parameters or browser/proxy logs.
  */
 export interface WhatsAppOrder {
   reference: string;
   schoolName?: string;
-  studentName: string;
-  studentClass: string;
-  parentName: string;
-  parentMobile: string;
   deliveryType: 'HOME' | 'SCHOOL';
-  address?: string;
   items: CartItem[];
   totalPaise: number;
 }
@@ -24,18 +19,15 @@ export function buildOrderMessage(order: WhatsAppOrder): string {
     `New uniform order ${order.reference}`,
     '',
     order.schoolName ? `School: ${order.schoolName}` : null,
-    `Student: ${order.studentName} (${order.studentClass})`,
-    `Parent: ${order.parentName}, ${order.parentMobile}`,
-    '',
     ...order.items.map(
       (item) =>
         `${item.quantity} x ${item.name}${item.size ? ` (size ${item.size})` : ''} = ${formatINR(item.pricePaise * item.quantity)}`,
     ),
     '',
     `Total: ${formatINR(order.totalPaise)}`,
-    '',
-    order.deliveryType === 'HOME' ? `Deliver to: ${order.address}` : 'Collect at school',
+    order.deliveryType === 'HOME' ? 'Delivery: Home delivery' : 'Delivery: Collect at school',
     'Payment: cash on delivery',
+    `Staff: resolve reference ${order.reference} in SchoolStore portal for customer details.`,
   ];
   return lines.filter((line) => line !== null).join('\n');
 }

@@ -2,7 +2,8 @@ import { useEffect, useState, useMemo, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../auth';
 import { isNativeApp } from '../../native/nativePlatform';
-import { setupNativeBackButton, handleNativeBack } from '../../native/backButton';
+import { setupNativeBackButton } from '../../native/backButton';
+import { hasStoreHistory, requestPageBack } from '../BackButton';
 import { setupNativeKeyboard } from '../../native/keyboard';
 import { setupNativeStatusBar } from '../../native/statusBar';
 import { haptic } from '../../native/haptics';
@@ -58,6 +59,21 @@ export function NativeNavigation({ onOpenBag, bagCount = 0 }: NativeNavigationPr
   // Define tabs based on role
   const tabs: TabItem[] = useMemo(() => {
     const role = user?.role;
+    if (role === 'ID_OFFICE') {
+      return [
+        { id: 'id-office', label: 'ID Office', path: '/id-office', icon: () => <SchoolBuilding width={22} height={22} /> },
+        { id: 'profile', label: 'Profile', path: '/profile', icon: () => <User width={22} height={22} /> },
+      ];
+    }
+    if (role === 'SCHOOL_PARTNER') {
+      const base = '/school/dashboard';
+      return [
+        { id: 'partner-home', label: 'Overview', path: base, icon: () => <Overview width={22} height={22} /> },
+        { id: 'partner-sales', label: 'Sales', path: base + '/sales', icon: () => <Package width={22} height={22} /> },
+        { id: 'partner-reports', label: 'Reports', path: base + '/reports', icon: () => <Overview width={22} height={22} /> },
+        { id: 'partner-profile', label: 'Profile', path: base + '/profile', icon: () => <User width={22} height={22} /> },
+      ];
+    }
     if (role === 'TEACHER') {
       return [
         {
@@ -173,7 +189,7 @@ export function NativeNavigation({ onOpenBag, bagCount = 0 }: NativeNavigationPr
     if (current === '/' || current.startsWith('/shop') || current.startsWith('/flow')) {
       return 'shop';
     }
-    const matched = tabs.find((t) => t.path === current || (t.path !== '/' && current.startsWith(t.path)));
+    const matched = tabs.find(t => t.path === current) ?? [...tabs].sort((a, b) => b.path.length - a.path.length).find(t => t.path !== '/' && current.startsWith(t.path + '/'));
     return matched ? matched.id : tabs[0].id;
   }, [location.pathname, tabs]);
 
@@ -190,8 +206,13 @@ export function NativeNavigation({ onOpenBag, bagCount = 0 }: NativeNavigationPr
     const cleanup = setupNativeBackButton(() => {
       const isShop = activeTab === 'shop' && (location.pathname === '/' || location.pathname === '/shop');
       return {
-        canGoBack: window.history.length > 1,
-        onGoBack: () => navigate(-1),
+        closeModals: () => requestPageBack(),
+        canGoBack: !isTabRoot,
+        onGoBack: () => {
+          if (requestPageBack()) return;
+          if (hasStoreHistory()) navigate(-1);
+          else navigate('/');
+        },
         isTabRoot,
         isShopTab: isShop,
         onSwitchToShop: () => navigate('/'),
@@ -214,8 +235,11 @@ export function NativeNavigation({ onOpenBag, bagCount = 0 }: NativeNavigationPr
   else if (location.pathname.startsWith('/measure')) screenTitle = 'Smart Sizing';
   else if (location.pathname.startsWith('/profile')) screenTitle = 'Account & Settings';
   else if (location.pathname.startsWith('/checkout')) screenTitle = 'Checkout';
+  else if (location.pathname.startsWith('/id-office')) screenTitle = 'ID Office';
   else if (location.pathname.startsWith('/teacher')) screenTitle = 'Teacher Portal';
+  else if (location.pathname.startsWith('/school/dashboard')) screenTitle = 'School Partner';
   else if (location.pathname.startsWith('/school')) screenTitle = 'School Portal';
+  else if (location.pathname.startsWith('/boss/id-office')) screenTitle = 'Teachers & ID Office';
   else if (location.pathname.startsWith('/boss')) screenTitle = 'Boss Panel';
   else if (location.pathname.startsWith('/state')) screenTitle = 'State Admin';
 
@@ -228,7 +252,11 @@ export function NativeNavigation({ onOpenBag, bagCount = 0 }: NativeNavigationPr
             <button
               type="button"
               className="native-back-button"
-              onClick={() => navigate(-1)}
+              onClick={() => {
+                if (requestPageBack()) return;
+                if (hasStoreHistory()) navigate(-1);
+                else navigate('/');
+              }}
               aria-label="Go back"
             >
               <ArrowLeft width={22} height={22} strokeWidth={2} />
@@ -239,7 +267,7 @@ export function NativeNavigation({ onOpenBag, bagCount = 0 }: NativeNavigationPr
         </div>
         <div className="native-top-title">{screenTitle}</div>
         <div className="native-top-right">
-          {onOpenBag && (
+          {(!user || user.role === 'PARENT') && (
             <button
               type="button"
               className="native-top-bag-btn"

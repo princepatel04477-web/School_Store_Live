@@ -2,7 +2,7 @@ import { PaymentsToCheck } from '../components/PaymentsToCheck';
 import { useEffect, useMemo, useState } from 'react';
 import { X, Overview, BarChart as BarChartIcon, Users, SchoolBuilding, Eye, Ruler, ShoppingBag, ShieldCheck, Package } from '../components/ui/icons';
 import { PanelShell, type PanelNavItem } from '../components/admin/PanelShell';
-import { Link, Route, Routes, useNavigate } from 'react-router-dom';
+import { Link, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import { useIsFetching, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { bossPanel, cityAdmin, money, num, type CitySchool, type User } from '../api';
 import {
@@ -14,15 +14,21 @@ import { SizeChartManager } from '../components/admin/SizeChartManager';
 import { SizeAdviceAccuracyCard } from '../components/admin/SizeAdviceAccuracyCard';
 import { RetailersManager } from '../components/admin/retail/RetailersManager';
 import { SchoolRequestsReview } from '../components/admin/retail/SchoolRequestsReview';
-import { TeacherControlView } from '../components/admin/TeacherControlView';
-
+import { IdOfficeWorkspace } from '../components/idcard/IdOfficeWorkspace';
 import { SchoolPartnersManager } from '../components/admin/SchoolPartnersManager';
+import { BossCommissionSettingsView, BossSettlementManagementView } from '../components/admin/BossCommissionSettlementView';
+import { OrdersManagementView } from '../components/admin/OrdersManagementView';
+import { Receipt } from '../components/ui/icons';
+
 const NAV: PanelNavItem[] = [
-  { to: 'school-partners', label: 'School Partners', icon: SchoolBuilding },
   { to: '', label: 'Overview', icon: Overview, end: true },
+  { to: 'orders', label: 'Orders', icon: Receipt },
   { to: 'analytics', label: 'Rankings', icon: BarChartIcon },
   { to: 'management', label: 'Staff & States', icon: Users },
-  { to: 'teachers', label: 'Teachers & ID Access', icon: Users },
+  { to: 'id-office', label: 'Teachers & ID Office', icon: Users },
+  { to: 'school-partners', label: 'School Partners', icon: SchoolBuilding },
+  { to: 'commission-settings', label: 'Commission Settings', icon: Receipt },
+  { to: 'settlements', label: 'Settlements', icon: Package },
   { to: 'schools', label: 'School Commissions', icon: SchoolBuilding },
   { to: 'payments', label: 'Payments to check', icon: ShoppingBag },
   { to: 'view-as', label: 'View As (Audit)', icon: Eye },
@@ -51,10 +57,25 @@ export default function BossPanel() {
     <PanelShell base="/boss" role="Owner / Boss Executive" context="Global Business View" nav={NAV}>
       <Routes>
         <Route index element={<BossOverviewView />} />
+        <Route
+          path="orders"
+          element={
+            <OrdersManagementView
+              scope="all"
+              eyebrow="ORDERS & FULFILLMENT"
+              title="All Orders"
+              subtitle="Every order received across all cities and schools. Filter, inspect, or update statuses in one place."
+              showCityFilter
+            />
+          }
+        />
         <Route path="analytics" element={<BossAnalyticsChartsView />} />
         <Route path="management" element={<BossStaffManagementView />} />
-        <Route path="teachers" element={<TeacherControlView />} />
+        <Route path="id-office/*" element={<IdOfficeWorkspace basePath="/boss/id-office" mode="boss" />} />
+        <Route path="teachers" element={<Navigate to="/boss/id-office/teachers" replace />} />
         <Route path="school-partners" element={<SchoolPartnersManager />} />
+        <Route path="commission-settings" element={<BossCommissionSettingsView />} />
+        <Route path="settlements" element={<BossSettlementManagementView />} />
         <Route path="schools" element={<BossSchoolsCommissionView />} />
         <Route path="payments" element={<BossPayments />} />
         <Route path="view-as" element={<BossViewAsView />} />
@@ -622,7 +643,7 @@ function CreateAdminModal({
   onSuccess: () => void;
 }) {
   const [username, setUsername] = useState<string>('');
-  const [password, setPassword] = useState<string>('Pass@12345');
+  const [password, setPassword] = useState<string>('');
   const [cityId, setCityId] = useState<string>(cities[0]?.id || '');
   const [email, setEmail] = useState<string>('');
   const [phone, setPhone] = useState<string>('');
@@ -673,8 +694,16 @@ function CreateAdminModal({
           </label>
 
           <label>
-            <span>Temporary Password:</span>
-            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={6} />
+            <span>Temporary Password (min 8 characters):</span>
+            <input
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+              minLength={8}
+              autoComplete="new-password"
+              placeholder="Enter a one-time temporary password"
+            />
           </label>
 
           <label>

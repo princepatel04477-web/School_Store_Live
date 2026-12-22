@@ -16,3 +16,7 @@ waitress>=3.0
 setuptools>=69.0,<70.0
 razorpay==1.4.2
 firebase-admin>=7.0.0
+reportlab>=4.2
+pypdf>=5.0
+pypdfium2>=4.30
+uharfbuzz>=0.40

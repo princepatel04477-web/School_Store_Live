@@ -573,6 +573,11 @@ CREATE OR REPLACE FUNCTION store_pay._student_row(s public.schools_student) RETU
     || CASE WHEN pa.id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object(
          'parent_name', btrim(pa.first_name || ' ' || pa.last_name), 'parent_phone', pa.phone) END
     || CASE WHEN g.id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('grade_name', g.name) END
+    || jsonb_build_object('card_number', s.card_number)
+    -- StudentSerializer.get_fields: only school staff see these. The ID proof digits are never in a list.
+    || CASE WHEN (store_pay._caller()).role IN ('TEACHER', 'SCHOOL_ADMIN', 'BOSS', 'ADMIN') THEN jsonb_build_object(
+         'father_name', s.father_name, 'mother_name', s.mother_name, 'father_mobile', s.father_mobile,
+         'mother_mobile', s.mother_mobile, 'remark', s.remark) ELSE '{}'::jsonb END
   FROM (SELECT 1) one
   LEFT JOIN public.schools_school sc ON sc.id = s.school_id
   LEFT JOIN public.schools_schoolbranch b ON b.id = s.branch_id

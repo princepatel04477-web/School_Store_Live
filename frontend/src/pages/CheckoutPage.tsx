@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback, useRef } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { ArrowLeft } from '../components/ui/icons';
 import { formatINR } from '../utils/formatINR';
+import { parseIndianPhone, sanitizePhoneInput } from '../utils/phone';
 import { useStoreState } from '../store/storeState';
 import { SHOP_LINK, siteConfig } from '../siteConfig';
 import { useStoreSchools } from '../data/catalog';
@@ -13,7 +14,7 @@ import { PaymentStatus } from '../components/PaymentStatus';
 import { useAuth } from '../auth';
 import { useLang } from '../i18n';
 import { classLabel } from '../i18n/labels';
-import { api, ApiError, orderApi, parentChildren, type Order, type ParentChild, type PaymentView, type OrderQuote } from '../api';
+import { api, ApiError, createWhatsAppReference, orderApi, type Order, type ParentChild, type PaymentView, type OrderQuote } from '../api';
 import { ParentSignInSheet } from '../components/parent/ParentSignInSheet';
 import { scrollPageTo } from '../motion/SmoothScroll';
 import { hasStoreHistory } from '../components/BackButton';
@@ -76,37 +77,58 @@ export function CheckoutPage() {
   const [refreshCoolingDown, setRefreshCoolingDown] = useState(false);
   useEffect(() => () => window.clearTimeout(refreshTimer.current), []);
 
-  // WhatsApp hand-off
-  const [reference] = useState(() => `SS-${Date.now().toString(36).toUpperCase()}`);
+  // WhatsApp hand-off (server-issued opaque reference, no PII in wa.me URL)
+  const [waReference, setWaReference] = useState<string>('');
+  const [waSending, setWaSending] = useState(false);
   const [sentOnWhatsApp, setSentOnWhatsApp] = useState(false);
+  const [whatsappConfirmed, setWhatsappConfirmed] = useState(false);
 
   // Sign-in happens here, at order time, never earlier.
   // Mobile + OTP fills the parent; picking a child fills the student.
   const { user } = useAuth();
   const [signInOpen, setSignInOpen] = useState(false);
   const [child, setChild] = useState<ParentChild | null>(null);
-  // "Skip": the parent types the child's name instead of picking from the school list.
-  const [skipChild, setSkipChild] = useState(false);
-  const [savingChild, setSavingChild] = useState(false);
   const isParent = user?.role === 'PARENT';
+  const accountKey = isParent && user ? (user.id || user.username || user.phone || 'parent') : null;
+  const prevAccountKeyRef = useRef<string | null>(accountKey);
 
   useEffect(() => {
+    const identityChanged = prevAccountKeyRef.current !== accountKey;
+    prevAccountKeyRef.current = accountKey;
+
+    if (identityChanged) {
+      setChild(null);
+      setStudentName('');
+      setStudentClass(selection?.gradeName ? classLabel(selection.gradeName, t) : '');
+      setQuote(null);
+      setPriceNotice('');
+      setOrderError('');
+      setErrors({});
+      setOnlineOrder(null);
+      setPayment(null);
+      setWhatsappConfirmed(false);
+      if (!isParent) {
+        setParentMobile('');
+        setParentName('');
+      }
+    }
+
     if (!isParent || !user) return;
-    const digits = (user.phone || '').replace(/\D/g, '').slice(-10);
-    if (digits && !parentMobile) setParentMobile(digits);
-    const fullName = [user.first_name, user.last_name].filter(Boolean).join(' ');
-    if (fullName && !parentName) setParentName(fullName);
+    setMode('account');
+    const verified = parseIndianPhone(user.phone || '').digits;
+    if (verified) setParentMobile(verified);
+    const fullName = [user.first_name, user.last_name].filter(Boolean).join(' ').trim();
+    if (fullName) setParentName(fullName);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isParent, user]);
+  }, [accountKey, isParent, user]);
+
+  useEffect(() => {
+    setWhatsappConfirmed(false);
+  }, [mode, deliveryType, parentName, parentMobile, studentName, studentClass, addressLine1, city, pinCode, cart]);
 
   const handleChildChosen = (picked: ParentChild | null) => {
     setSignInOpen(false);
-    if (!picked) {
-      // "Skip for now" in the sheet: let the parent type the name instead.
-      setSkipChild(true);
-      return;
-    }
-    setSkipChild(false);
+    if (!picked) return;
     setMode('account');
     setChild(picked);
     setStudentName(picked.name);
@@ -114,10 +136,19 @@ export function CheckoutPage() {
   };
 
   // Only offer the delivery choices the child's school accepts.
-  const { data: schools = [] } = useStoreSchools();
-  const school = schools.find((s) => s.id === (child?.school || selection?.schoolId));
-  const canDeliverHome = school?.homeDelivery ?? true;
-  const canCollect = school?.schoolPickup ?? true;
+  const {
+    data: schools = [],
+    isLoading: schoolsLoading,
+    isError: schoolsError,
+    refetch: refetchSchools,
+  } = useStoreSchools();
+  const targetSchoolId = child?.school || selection?.schoolId;
+  const school = schools.find((s) => s.id === targetSchoolId);
+  const deliverySettingsPending = Boolean(targetSchoolId && schoolsLoading && !school);
+  const deliverySettingsFailed = Boolean(targetSchoolId && !schoolsLoading && (schoolsError || !school));
+  const canDeliverHome = school ? school.homeDelivery : !targetSchoolId;
+  const canCollect = school ? school.schoolPickup : !targetSchoolId;
+  const noDeliveryAvailable = !deliverySettingsPending && !deliverySettingsFailed && !canDeliverHome && !canCollect;
   useEffect(() => {
     if (deliveryType === 'HOME' && !canDeliverHome && canCollect) setDeliveryType('SCHOOL');
     if (deliveryType === 'SCHOOL' && !canCollect && canDeliverHome) setDeliveryType('HOME');
@@ -129,6 +160,7 @@ export function CheckoutPage() {
   // The server charges exactly the items' prices: no extra tax or delivery lines.
   const totalPaise = subtotalPaise;
   const whatsappAvailable = Boolean(siteConfig.whatsappNumber);
+  const parsedMobile = parseIndianPhone(parentMobile);
 
   const validateStep1 = () => {
     const errs: Record<string, string> = {};
@@ -136,15 +168,10 @@ export function CheckoutPage() {
     if (mode === 'account') {
       // Before sign-in there is no child to choose yet, so ask for the sign-in first.
       if (!isParent) errs.child = t('co.err.signIn');
-      else if (!child && skipChild) {
-        if (!studentName.trim()) errs.studentName = t('co.err.student');
-        if (!selection?.schoolId || !(selection.gradeId || selection.gradeName) || !selection.gender) {
-          errs.child = t('co.err.noShopChoice');
-        }
-      } else if (!child) errs.child = t('co.err.child');
+      else if (!child) errs.child = t('co.err.child');
       else if (wrongSchool) errs.child = t('co.err.otherSchool');
     } else {
-      if (!/^\d{10}$/.test(parentMobile.trim())) errs.parentMobile = t('co.err.mobile');
+      if (!parsedMobile.valid) errs.parentMobile = t('co.err.mobile');
       if (!studentName.trim()) errs.studentName = t('co.err.student');
       if (!studentClass.trim()) errs.studentClass = t('co.err.class');
     }
@@ -152,42 +179,16 @@ export function CheckoutPage() {
     return Object.keys(errs).length === 0;
   };
 
-  // Skip: save the typed name as the parent's child, using the class, school and
-  // gender chosen in the shop, so the order is priced exactly as the bag was filled.
-  const saveTypedChild = async (): Promise<boolean> => {
-    if (!selection?.schoolId || !selection.gender) return false;
-    setSavingChild(true);
-    try {
-      const kid = await parentChildren.quickAdd({
-        school: selection.schoolId,
-        name: studentName.trim(),
-        // The shop's class id is sometimes its own ("cls-4"); only a real id is sent.
-        grade: /^[0-9a-f-]{36}$/i.test(selection.gradeId || '') ? selection.gradeId : null,
-        class_name: selection.gradeName || '',
-        gender: selection.gender,
-        branch: selection.branchId || null,
-      });
-      setChild(kid);
-      setStudentName(kid.name);
-      setStudentClass(classLabel(kid.grade_name || kid.class_name, t));
-      return true;
-    } catch {
-      setErrors({ child: t('co.err.saveChild') });
-      return false;
-    } finally {
-      setSavingChild(false);
-    }
-  };
-
-  const goToStep2 = async () => {
-    if (!validateStep1()) return;
-    if (mode === 'account' && !child && skipChild && !(await saveTypedChild())) return;
-    setActiveStep(2);
-  };
-
   const validateStep2 = () => {
     const errs: Record<string, string> = {};
-    if (deliveryType === 'HOME') {
+    if (deliverySettingsPending || deliverySettingsFailed || noDeliveryAvailable) {
+      errs.delivery = 'Delivery settings are unavailable for this school. Retry loading before continuing.';
+    } else if (deliveryType === 'HOME' && !canDeliverHome) {
+      errs.delivery = 'Home delivery is not available for this school.';
+    } else if (deliveryType === 'SCHOOL' && !canCollect) {
+      errs.delivery = 'School pickup is not available for this school.';
+    }
+    if (!errs.delivery && deliveryType === 'HOME') {
       if (!/^\d{6}$/.test(pinCode.trim())) errs.pinCode = t('co.err.pin');
       if (!addressLine1.trim()) errs.addressLine1 = t('co.err.address');
       if (!city.trim()) errs.city = t('co.err.city');
@@ -234,11 +235,31 @@ export function CheckoutPage() {
     }
   }, [activeStep, mode, child, fetchQuote]);
 
-  const applyPayment = (orderId: string, view: PaymentView) => {
+  const applyPayment = useCallback((orderId: string, view: PaymentView) => {
     setPayment(view);
     const bought = settlePendingOrder(orderId, view);
     if (view.receipt) clearPendingOrder();
     if (bought || view.receipt) clearCart();
+  }, [clearCart]);
+
+  const switchOrderToCod = async (order: PlacedOrder) => {
+    setOnlineOrder(order);
+    setPayment(order.payment_view);
+    setPaymentBusy(true);
+    try {
+      const switched = await orderApi.switchToCod(order.id);
+      clearPendingOrder();
+      clearCart();
+      setOnlineOrder(null);
+      setPayment(null);
+      setPlaced({ ...order, payment_method: 'COD', payment_view: switched.payment_view });
+      scrollPageTo(0);
+      if (isNativeApp()) requestPushPermissionAfterOrder().catch(() => {});
+    } catch (error) {
+      applyPayment(order.id, paymentRefusal(error) ?? checkingPayment(order.payment_view));
+    } finally {
+      setPaymentBusy(false);
+    }
   };
 
   const refreshPayment = async (order: PlacedOrder) => {
@@ -314,7 +335,7 @@ export function CheckoutPage() {
     setRetrying(false);
 
     // Re-check prices and stock with server before completing checkout
-    const diff = await revalidateCart(cart);
+    const diff = await revalidateCart(cart, selection);
     if (diff.hasChanges) {
       if (diff.priceChanges.length > 0) {
         const itemNames = diff.priceChanges.map((p) => p.item.name).join(', ');
@@ -329,7 +350,8 @@ export function CheckoutPage() {
         return;
       }
     }
-    const contact = { recipient_name: parentName.trim(), phone: parentMobile };
+    const verifiedPhone = isParent && user?.phone ? parseIndianPhone(user.phone).digits : parsedMobile.digits;
+    const contact = { recipient_name: parentName.trim(), phone: verifiedPhone || parentMobile.trim() };
     const draft: Omit<OrderPayload, 'idempotency_key'> = {
       student: child.id,
       fulfillment_type: deliveryType === 'HOME' ? 'HOME_DELIVERY' : 'SCHOOL_PICKUP',
@@ -370,23 +392,7 @@ export function CheckoutPage() {
       } else if (selectedMethod === 'COD') {
         // An unpaid online order already holds these items and the parent now wants cash.
         // The server checks Razorpay first and refuses while a payment may still go through.
-        setOnlineOrder(order);
-        setPayment(order.payment_view);
-        setPaymentBusy(true);
-        try {
-          const switched = await orderApi.switchToCod(order.id);
-          clearPendingOrder();
-          clearCart();
-          setOnlineOrder(null);
-          setPayment(null);
-          setPlaced({ ...order, payment_method: 'COD', payment_view: switched.payment_view });
-          scrollPageTo(0);
-          if (isNativeApp()) requestPushPermissionAfterOrder().catch(() => {});
-        } catch (error) {
-          applyPayment(order.id, paymentRefusal(error) ?? checkingPayment(order.payment_view));
-        } finally {
-          setPaymentBusy(false);
-        }
+        await switchOrderToCod(order);
       } else {
         setOnlineOrder(order);
         await initiateOnlinePayment(order);
@@ -409,25 +415,73 @@ export function CheckoutPage() {
   };
 
   const orderMessage = buildOrderMessage({
-    reference,
-    schoolName: selection?.schoolName,
-    studentName,
-    studentClass,
-    parentName,
-    parentMobile,
+    reference: waReference || 'PENDING',
+    schoolName: school?.name || selection?.schoolName,
     deliveryType,
-    address: homeAddress,
     items: cart,
     totalPaise: effectiveTotalPaise,
   });
-  const whatsappUrl = whatsappAvailable ? whatsappOrderUrl(siteConfig.whatsappNumber, orderMessage) : '';
+  const whatsappUrl = whatsappAvailable && waReference ? whatsappOrderUrl(siteConfig.whatsappNumber, orderMessage) : '';
+
+  const handleSendWhatsApp = async () => {
+    if (!whatsappConfirmed) {
+      setErrors((prev) => ({
+        ...prev,
+        whatsappConfirm: 'Please confirm your order details and mobile number first.',
+      }));
+      return;
+    }
+    if (!whatsappAvailable || waSending) return;
+    setOrderError('');
+    setWaSending(true);
+    try {
+      const mobile = parsedMobile.valid ? parsedMobile.formatted : parentMobile.trim();
+      const res = await createWhatsAppReference({
+        school_id: school?.id || selection?.schoolId || null,
+        student_name: studentName.trim(),
+        student_class: studentClass.trim(),
+        parent_name: parentName.trim(),
+        parent_mobile: mobile,
+        delivery_type: deliveryType,
+        address: deliveryType === 'HOME' ? homeAddress : '',
+        items: cart.map((item) => ({
+          name: item.name,
+          size: item.size,
+          quantity: item.quantity,
+          pricePaise: item.pricePaise,
+        })),
+        total_paise: effectiveTotalPaise,
+      });
+      setWaReference(res.reference);
+      const msg = buildOrderMessage({
+        reference: res.reference,
+        schoolName: school?.name || selection?.schoolName,
+        deliveryType,
+        items: cart,
+        totalPaise: effectiveTotalPaise,
+      });
+      window.open(whatsappOrderUrl(siteConfig.whatsappNumber, msg), '_blank', 'noopener,noreferrer');
+      setSentOnWhatsApp(true);
+      scrollPageTo(0);
+    } catch (err) {
+      setOrderError(err instanceof Error ? err.message : 'Could not prepare WhatsApp order reference.');
+    } finally {
+      setWaSending(false);
+    }
+  };
 
   if (onlineOrder && payment) {
     return <div className="order-confirmed-wrap container">
       <div className="order-confirmed-card">
         {paymentBusy ? <div className="checkout-skeleton payment-orders-skeleton" aria-busy="true" /> :
-          <PaymentStatus payment={payment} orderNumber={onlineOrder.order_number}
-            disabled={refreshCoolingDown} onRefresh={() => void refreshPayment(onlineOrder)} />}
+          <PaymentStatus
+            payment={payment}
+            orderNumber={onlineOrder.order_number}
+            disabled={paymentBusy || refreshCoolingDown}
+            onRefresh={() => void refreshPayment(onlineOrder)}
+            onPay={() => void initiateOnlinePayment(onlineOrder)}
+            onCod={() => void switchOrderToCod(onlineOrder)}
+          />}
         <Link to={`/parent/orders#order-${onlineOrder.id}`} className="btn btn-primary">
           {t('co.placed.myOrders')}
         </Link>
@@ -487,7 +541,7 @@ export function CheckoutPage() {
       <div className="order-confirmed-wrap container">
         <div className="order-confirmed-card">
           <h1 className="confirmed-heading">{t('co.wa.title')}</h1>
-          <div className="order-num-label">{t('co.wa.ref', { ref: reference })}</div>
+          <div className="order-num-label">{t('co.wa.ref', { ref: waReference })}</div>
 
           <div className="confirmed-steps">
             <div className="confirmed-step-row">
@@ -606,57 +660,10 @@ export function CheckoutPage() {
                           {t('nav.change')}
                         </button>
                       </div>
-                    ) : skipChild ? (
-                      <div className="checkout-skip-child">
-                        <div className="form-group">
-                          <label className="input-label" htmlFor="skip-child-name">{t('co.childName')}</label>
-                          <input
-                            id="skip-child-name"
-                            type="text"
-                            autoComplete="off"
-                            className={`input-control ${errors.studentName ? 'input-has-err' : ''}`}
-                            placeholder={t('co.childNamePlaceholder')}
-                            value={studentName}
-                            onChange={(e) => setStudentName(e.target.value)}
-                          />
-                          {errors.studentName && <span className="field-err">{errors.studentName}</span>}
-                        </div>
-                        {selection?.schoolName && (selection.gradeName || selection.gradeId) && (
-                          <p className="checkout-skip-lead">
-                            {t('co.skipLead', {
-                              cls: classLabel(selection.gradeName || '', t),
-                              school: selection.branchName || selection.schoolName,
-                            })}
-                          </p>
-                        )}
-                        <button
-                          type="button"
-                          className="psi-link"
-                          onClick={() => {
-                            setSkipChild(false);
-                            setSignInOpen(true);
-                          }}
-                        >
-                          {t('co.pickInstead')}
-                        </button>
-                      </div>
                     ) : (
-                      <>
-                        <button type="button" className="btn btn-primary" onClick={() => setSignInOpen(true)}>
-                          {t('co.chooseChild')}
-                        </button>
-                        <button
-                          type="button"
-                          className="psi-link"
-                          onClick={() => {
-                            setStudentName('');
-                            setErrors({});
-                            setSkipChild(true);
-                          }}
-                        >
-                          {t('co.skipChild')}
-                        </button>
-                      </>
+                      <button type="button" className="btn btn-primary" onClick={() => setSignInOpen(true)}>
+                        {t('co.chooseChild')}
+                      </button>
                     )}
 
                     {wrongSchool && (
@@ -683,7 +690,15 @@ export function CheckoutPage() {
                     )}
 
                     {whatsappAvailable && !child && (
-                      <button type="button" className="psi-link" onClick={() => setMode('whatsapp')}>
+                      <button
+                        type="button"
+                        className="psi-link"
+                        onClick={() => {
+                          setErrors({});
+                          setOrderError('');
+                          setMode('whatsapp');
+                        }}
+                      >
                         {t('co.useWhatsApp')}
                       </button>
                     )}
@@ -710,13 +725,17 @@ export function CheckoutPage() {
                         <input
                           id="parent-mobile"
                           type="tel"
-                          inputMode="numeric"
+                          inputMode="tel"
                           autoComplete="tel"
-                          maxLength={10}
+                          maxLength={20}
                           className={`input-control ${errors.parentMobile ? 'input-has-err' : ''}`}
                           placeholder={t('co.mobilePlaceholder')}
                           value={parentMobile}
-                          onChange={(e) => setParentMobile(e.target.value.replace(/\D/g, ''))}
+                          onChange={(e) => setParentMobile(sanitizePhoneInput(e.target.value))}
+                          onBlur={() => {
+                            const parsed = parseIndianPhone(parentMobile);
+                            if (parsed.valid) setParentMobile(parsed.digits);
+                          }}
                         />
                         {errors.parentMobile && <span className="field-err">{errors.parentMobile}</span>}
                       </div>
@@ -750,7 +769,19 @@ export function CheckoutPage() {
                       </div>
                     </div>
 
-                    <button type="button" className="psi-link" onClick={() => setMode('account')}>
+                    <button
+                      type="button"
+                      className="psi-link"
+                      onClick={() => {
+                        setErrors({});
+                        setOrderError('');
+                        if (isParent && user?.phone) {
+                          const verified = parseIndianPhone(user.phone).digits;
+                          if (verified) setParentMobile(verified);
+                        }
+                        setMode('account');
+                      }}
+                    >
                       {t('co.useSignIn')}
                     </button>
                   </>
@@ -762,8 +793,9 @@ export function CheckoutPage() {
                   <button
                     type="button"
                     className="btn btn-primary step-next-btn"
-                    disabled={savingChild}
-                    onClick={() => void goToStep2()}
+                    onClick={() => {
+                      if (validateStep1()) setActiveStep(2);
+                    }}
                   >
                     {t('co.next')}
                   </button>
@@ -790,6 +822,27 @@ export function CheckoutPage() {
 
             {activeStep === 2 ? (
               <div className="step-body">
+                {deliverySettingsPending ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }} aria-busy="true" role="status">
+                    <div className="checkout-skeleton" style={{ height: 64 }} />
+                    <div className="checkout-skeleton" style={{ height: 64 }} />
+                  </div>
+                ) : deliverySettingsFailed ? (
+                  <div className="checkout-notice-banner" role="alert">
+                    <p style={{ margin: '0 0 var(--space-3)' }}>
+                      Could not load delivery options for this school. Check your connection and try again.
+                    </p>
+                    <button type="button" className="btn btn-outline" onClick={() => void refetchSchools()}>
+                      Retry
+                    </button>
+                  </div>
+                ) : noDeliveryAvailable ? (
+                  <div className="checkout-notice-banner" role="alert">
+                    <p style={{ margin: 0 }}>
+                      Neither home delivery nor school pickup is enabled for this school right now.
+                    </p>
+                  </div>
+                ) : (
                 <div className="delivery-radio-group">
                   {canDeliverHome && (
                     <label className={`delivery-radio-card ${deliveryType === 'HOME' ? 'is-selected' : ''}`}>
@@ -821,6 +874,9 @@ export function CheckoutPage() {
                     </label>
                   )}
                 </div>
+                )}
+
+                {errors.delivery && <span className="field-err" role="alert">{errors.delivery}</span>}
 
                 {deliveryType === 'HOME' && (
                   <div className="address-form-fields">
@@ -886,6 +942,7 @@ export function CheckoutPage() {
                 <button
                   type="button"
                   className="btn btn-primary step-next-btn"
+                  disabled={deliverySettingsPending || deliverySettingsFailed || noDeliveryAvailable}
                   onClick={() => {
                     if (validateStep2()) setActiveStep(3);
                   }}
@@ -991,20 +1048,60 @@ export function CheckoutPage() {
                           <Link to="/privacy">{t('co.privacy')}</Link>
                         </p>
                       </>
-                    ) : whatsappUrl ? (
+                    ) : whatsappAvailable ? (
                       <>
-                        <a
-                          href={whatsappUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="btn btn-primary pay-now-btn"
-                          onClick={() => {
-                            setSentOnWhatsApp(true);
-                            scrollPageTo(0);
-                          }}
+                        <div className="wa-preview-box" data-testid="whatsapp-preview">
+                          <h3 className="wa-preview-title">Review order before opening WhatsApp</h3>
+                          <dl className="wa-preview-meta">
+                            <div>
+                              <dt>Recipient mobile</dt>
+                              <dd>+91 {parsedMobile.valid ? parsedMobile.formatted : parentMobile}</dd>
+                            </div>
+                            <div>
+                              <dt>Student</dt>
+                              <dd>{studentName} ({studentClass})</dd>
+                            </div>
+                            <div>
+                              <dt>Delivery</dt>
+                              <dd>
+                                {deliveryType === 'HOME'
+                                  ? homeAddress
+                                  : `Collect at ${school?.name || selection?.schoolName || t('co.yourSchool')}`}
+                              </dd>
+                            </div>
+                          </dl>
+                          <pre className="wa-preview-message">{orderMessage}</pre>
+                          <label className="wa-confirm-check">
+                            <input
+                              type="checkbox"
+                              checked={whatsappConfirmed}
+                              onChange={(e) => {
+                                setWhatsappConfirmed(e.target.checked);
+                                if (e.target.checked && errors.whatsappConfirm) {
+                                  setErrors((prev) => ({ ...prev, whatsappConfirm: '' }));
+                                }
+                              }}
+                            />
+                            <span>I confirm these order details and mobile number are correct.</span>
+                          </label>
+                          {errors.whatsappConfirm && (
+                            <span className="field-err" role="alert">{errors.whatsappConfirm}</span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          aria-disabled={!whatsappConfirmed || waSending}
+                          disabled={waSending}
+                          className={`btn btn-primary pay-now-btn ${!whatsappConfirmed ? 'is-disabled' : ''}`}
+                          onClick={() => void handleSendWhatsApp()}
                         >
-                          {t('co.wa.send', { total: formatINR(effectiveTotalPaise) })}
-                        </a>
+                          {waSending ? 'Preparing reference…' : t('co.wa.send', { total: formatINR(effectiveTotalPaise) })}
+                        </button>
+                        {orderError && (
+                          <p className="field-err checkout-order-error" role="alert">
+                            {orderError}
+                          </p>
+                        )}
                         <p className="checkout-legal-note">
                           {t('co.wa.note')} {t('co.legal')} <Link to="/terms">{t('co.terms')}</Link> ·{' '}
                           <Link to="/refunds">{t('co.refunds')}</Link> · <Link to="/privacy">{t('co.privacy')}</Link>

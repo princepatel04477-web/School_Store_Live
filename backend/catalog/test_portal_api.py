@@ -317,6 +317,120 @@ class PortalCatalogApiTests(TestCase):
         res = self.client.delete(f"/api/products/{self.product_surat.id}/")
         self.assertIn(res.status_code, (403, 404))
 
+        # State Admin cannot delete a shared/generic product that applies to all states.
+        shared = Product.objects.create(
+            name="Shared Generic Tie",
+            category=self.category,
+            school=None,
+            city=None,
+            gender=Product.Gender.UNISEX,
+            cost_price=Decimal("50.00"),
+            selling_price=Decimal("90.00"),
+            active=True,
+        )
+        self._auth(self.admin_surat)
+        res_shared = self.client.delete(f"/api/products/{shared.id}/?permanent=true")
+        self.assertEqual(res_shared.status_code, 403)
+        self.assertTrue(Product.objects.filter(pk=shared.pk, active=True).exists())
+
+    def test_permanent_delete_archives_ordered_and_stocked_products_and_preserves_history(self):
+        import uuid
+        from inventory.models import StockBalance, StockMovement
+        from orders.models import Order, OrderItem
+
+        # 1. Unused product with variant: permanently deleted (204).
+        unused = Product.objects.create(
+            name="Disposable Test Tie",
+            category=self.category,
+            school=self.school_surat,
+            city=self.city_surat,
+            gender=Product.Gender.UNISEX,
+            cost_price=Decimal("40.00"),
+            selling_price=Decimal("80.00"),
+            active=True,
+        )
+        ProductVariant.objects.create(product=unused, size="Std", sku="SMS-DISP-TIE", active=True)
+
+        self._auth(self.admin_surat)
+        res_unused = self.client.delete(f"/api/products/{unused.id}/?permanent=true")
+        self.assertEqual(res_unused.status_code, 204, res_unused.content)
+        self.assertFalse(Product.objects.filter(pk=unused.pk).exists())
+
+        # 2. Product referenced by OrderItem + StockMovement + StockBalance: archived (200), history kept.
+        variant = ProductVariant.objects.create(
+            product=self.product_surat, size="34", sku="SMS-01-BLAZER-34", active=True
+        )
+        balance = StockBalance.objects.create(city=self.city_surat, variant=variant, stock_quantity=10)
+        movement = StockMovement.objects.create(
+            city=self.city_surat,
+            school=self.school_surat,
+            variant=variant,
+            quantity_change=10,
+            reason=StockMovement.Reason.INITIAL_STOCK,
+        )
+        from schools.models import Student
+        student = Student.objects.create(
+            name="Test Child",
+            gr_number="SMS-GR-1",
+            class_name="Class 1",
+            section="A",
+            gender="MALE",
+            school=self.school_surat,
+            parent=self.parent,
+        )
+        order = Order.objects.create(
+            order_number="ORD-HIST-TEST-1",
+            idempotency_key=str(uuid.uuid4()),
+            placed_by=self.parent,
+            placed_by_role="PARENT",
+            student=student,
+            parent=self.parent,
+            school=self.school_surat,
+            city=self.city_surat,
+            subtotal=Decimal("650.00"),
+            total=Decimal("650.00"),
+        )
+        order_item = OrderItem.objects.create(
+            order=order,
+            variant=variant,
+            category=self.category,
+            quantity=1,
+            unit_cost_snapshot=Decimal("400.00"),
+            unit_price_snapshot=Decimal("650.00"),
+        )
+
+        self._auth(self.boss)
+        res_hist = self.client.delete(f"/api/products/{self.product_surat.id}/?permanent=true")
+        self.assertEqual(res_hist.status_code, 200, res_hist.content)
+        data = res_hist.json()
+        self.assertTrue(data["archived"])
+        self.assertFalse(data["deleted"])
+        self.assertIn("order history", data["reasons"])
+        self.assertIn("stock ledger movements", data["reasons"])
+        self.assertIn("stock balance records", data["reasons"])
+
+        self.product_surat.refresh_from_db()
+        variant.refresh_from_db()
+        self.assertFalse(self.product_surat.active)
+        self.assertFalse(variant.active)
+        self.assertTrue(OrderItem.objects.filter(pk=order_item.pk).exists())
+        self.assertTrue(StockMovement.objects.filter(pk=movement.pk).exists())
+        self.assertTrue(StockBalance.objects.filter(pk=balance.pk, stock_quantity=10).exists())
+
+        # Retrying delete on the already-archived item stays idempotent and keeps history.
+        res_retry = self.client.delete(f"/api/products/{self.product_surat.id}/?permanent=true")
+        self.assertEqual(res_retry.status_code, 200, res_retry.content)
+        self.assertTrue(OrderItem.objects.filter(pk=order_item.pk).exists())
+
+        # Archived product is hidden from the public storefront.
+        self.client.credentials()
+        pub_res = self.client.get(
+            f"/api/public/products/?school={self.school_surat.id}&class=1&gender=boy&city={self.city_surat.id}"
+        )
+        self.assertEqual(pub_res.status_code, 200)
+        pub_ids = {p["id"] for p in pub_res.data["results"]}
+        self.assertNotIn(str(self.product_surat.id), pub_ids)
+
     def test_city_price_override_crud_and_public_reflection(self):
         # 1. Base price is 650.00
         self.assertEqual(float(self.product_surat.selling_price), 650.0)

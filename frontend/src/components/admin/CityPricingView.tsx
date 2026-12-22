@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { portalApi, allPages, type PortalProduct, type ProductCityPrice } from '../../api';
 import { useAuth } from '../../auth';
 import { Search, Plus, X, Package, Receipt, RefreshCw, Check } from '../ui/icons';
+import { ConfirmDialog } from '../ui/ConfirmDialog';
 
 export function CityPricingView() {
   const queryClient = useQueryClient();
@@ -12,6 +13,7 @@ export function CityPricingView() {
   const [selectedSchoolId, setSelectedSchoolId] = useState<string>('');
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
+  const [confirmResetProduct, setConfirmResetProduct] = useState<PortalProduct | null>(null);
 
   // Modal State for setting/editing city price
   const [modalOpen, setModalOpen] = useState(false);
@@ -46,7 +48,7 @@ export function CityPricingView() {
   const categories = categoriesData?.results ?? [];
 
   // 4. Fetch Universal Products (Organized list, NOT split by sizes!)
-  const { data: productsData, isLoading: productsLoading } = useQuery({
+  const { data: productsData, isLoading: productsLoading, error: productsError, refetch: refetchProducts } = useQuery({
     queryKey: ['portal-pricing-products', selectedSchoolId, categoryFilter],
     queryFn: () => {
       const p: Record<string, string> = { page_size: '100', active: 'true' };
@@ -58,7 +60,7 @@ export function CityPricingView() {
   const products = productsData?.results ?? [];
 
   // 5. Fetch City Price Overrides for active city
-  const { data: cityPricesData, isLoading: pricesLoading } = useQuery({
+  const { data: cityPricesData, isLoading: pricesLoading, error: pricesError, refetch: refetchPrices } = useQuery({
     queryKey: ['portal-city-prices', activeCityId],
     queryFn: () => portalApi.cityPrices({ city: activeCityId, page_size: '100' }),
     enabled: Boolean(activeCityId),
@@ -142,9 +144,7 @@ export function CityPricingView() {
   const handleResetToUniversal = (product: PortalProduct) => {
     const existing = cityPriceMap.get(product.id);
     if (!existing) return;
-    if (confirm(`Reset "${product.name}" in ${activeCity?.name || 'this city'} back to the universal price of ₹${product.selling_price}?`)) {
-      deletePriceMutation.mutate(existing.id);
-    }
+    setConfirmResetProduct(product);
   };
 
   // Delta calculation for modal
@@ -265,6 +265,26 @@ export function CityPricingView() {
           <div className="portal-loading">
             <RefreshCw width={20} height={20} className="spin" />
             <span>Loading catalogue and city prices…</span>
+          </div>
+        ) : productsError || pricesError ? (
+          <div className="portal-alert-error" role="alert">
+            <span>
+              Failed to load city pricing:{' '}
+              {(productsError instanceof Error && productsError.message) ||
+                (pricesError instanceof Error && pricesError.message) ||
+                'Unknown error'}
+            </span>
+            <button
+              type="button"
+              className="portal-btn portal-btn-secondary portal-btn-sm"
+              style={{ marginLeft: '12px' }}
+              onClick={() => {
+                void refetchProducts();
+                if (activeCityId) void refetchPrices();
+              }}
+            >
+              Retry
+            </button>
           </div>
         ) : filteredProducts.length === 0 ? (
           <div className="portal-empty">
@@ -550,6 +570,33 @@ export function CityPricingView() {
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(confirmResetProduct)}
+        title="Reset to universal price?"
+        message={
+          confirmResetProduct
+            ? `Reset "${confirmResetProduct.name}" in ${activeCity?.name || 'this city'} back to the universal price of ₹${confirmResetProduct.selling_price}?`
+            : ''
+        }
+        confirmLabel="Reset price"
+        cancelLabel="Cancel"
+        danger
+        busy={deletePriceMutation.isPending}
+        onCancel={() => setConfirmResetProduct(null)}
+        onConfirm={() => {
+          if (confirmResetProduct) {
+            const existing = cityPriceMap.get(confirmResetProduct.id);
+            if (existing) {
+              deletePriceMutation.mutate(existing.id, {
+                onSettled: () => setConfirmResetProduct(null),
+              });
+            } else {
+              setConfirmResetProduct(null);
+            }
+          }
+        }}
+      />
     </div>
   );
 }

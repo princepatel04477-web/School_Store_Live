@@ -1,6 +1,6 @@
 // The uniform mock-up engine, in the retailer's browser: no AI and no cost per picture.
 //
-// Each model student has a fixed photo and a garment mask (made once, offline).
+// Each model student has a fixed photo and a garment mask (made once by engine-prototype/engine.py).
 // The uniform is found in the retailer's photo (uniformDetect.ts); its cloth is tiled across the mask
 // and lit by the old garment's own folds, and the top takes its colours. Only clothes pixels change, so a class's student is identical in every school's mock-up.
 

@@ -111,8 +111,10 @@ def delete_student_photos(student_id) -> int:
     removed = 0
     for item in items:
         removed += purge_item_photos(item, keep_thumb=False)
+    from schools.id_card_printing import purge_student_portraits
     from schools.models import Student
 
+    removed += purge_student_portraits(student_id)
     student = Student.objects.filter(pk=student_id).only("id", "photo").first()
     if student and student.photo:
         student.photo.delete(save=False)

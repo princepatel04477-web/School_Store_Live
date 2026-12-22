@@ -85,9 +85,8 @@ export function PrivacyPage() {
           teacher can take or upload the photo only after ticking that you agreed to it on the school's own form.
           We record which teacher ticked it and when. The photo is kept on your child's record and is never public:
           only you, staff of your child's school (or branch) and our own staff can open it, and only while signed in.
-          When the teacher sends the form to our ID card office for printing, we keep a copy of the details as they
-          were sent with that request, so the office prints what the school approved. The school can see its own
-          requests; nobody outside the school and our office can.
+          When the school sends the card for printing, we copy the details and photo as they were that day and make
+          a print file from them. Only our ID card office can open that file.
         </dd>
         <dt>Payments</dt>
         <dd>
@@ -121,7 +120,9 @@ export function PrivacyPage() {
         Order records are kept for 8 years because tax law requires it. The original photo and the print file are
         deleted 30 days after the order is marked delivered. The small preview is deleted then too, unless you
         ticked "Keep a small copy for next year's ID card". A photo added for an order that is never placed is
-        deleted after 3 days. The ID card photo on your child's record stays until
+        deleted after 3 days. For ID cards your child's school sends us, the copied photo and the print file are
+        deleted 30 days after the cards are delivered or the request is cancelled, and sooner if the photo is
+        removed from your child's record. The ID card photo on your child's record stays until
         the school replaces or removes it, you delete it, or the student record is removed. You can delete every
         photo we hold for your child, including that one, and withdraw consent, from My children on your account. Student records are kept while the school is a
         partner and removed within 90 days of the school asking us to, or of the student leaving the school.

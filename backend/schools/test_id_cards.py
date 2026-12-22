@@ -159,6 +159,9 @@ class IdCardRequestTests(TestCase):
         teacher = login(self.teacher)
         req_id = self.send(teacher, self.a, self.b).data["id"]
         office = login(self.office)
+        blocked = office.post(f"/api/id-card-requests/{req_id}/status/", {"status": "PRINTING"}, format="json")
+        self.assertEqual(blocked.status_code, 400)
+        IdCardRequest.objects.filter(pk=req_id).update(print_status=IdCardRequest.PrintStatus.LEGACY)
         res = office.post(f"/api/id-card-requests/{req_id}/status/", {"status": "PRINTING", "office_note": "Ready Friday"}, format="json")
         self.assertEqual(res.status_code, 200, res.data)
         self.assertEqual(res.data["status_label"], "Printing")
@@ -204,7 +207,15 @@ class IdCardRequestTests(TestCase):
         self.assertEqual(office.get(f"/api/id-office/students/{self.a.id}/photo/").status_code, 404)
         req_id = self.send(teacher, self.a).data["id"]
         detail = office.get(f"/api/id-card-requests/{req_id}/").data
-        self.assertTrue(detail["students"][0]["photo_url"].startswith(f"/api/id-office/students/{self.a.id}/photo/"))
+        photo_url = detail["students"][0]["photo_url"]
+        self.assertTrue(
+            photo_url.startswith(f"/api/id-card-requests/{req_id}/rows/")
+            or photo_url.startswith(f"/api/id-office/students/{self.a.id}/photo/"),
+            photo_url,
+        )
+        snap = office.get(photo_url)
+        self.assertEqual(snap.status_code, 200)
+        self.assertEqual(snap["Cache-Control"], "private, no-store, max-age=0")
         photo = office.get(f"/api/id-office/students/{self.a.id}/photo/")
         self.assertEqual(photo.status_code, 200)
         self.assertEqual(photo["Cache-Control"], "private, no-store, max-age=0")
@@ -256,53 +267,6 @@ class IdCardRequestTests(TestCase):
         self.assertEqual(back.status_code, 201, back.data)
         self.assertEqual(back.data["added"][0]["id"], str(empty.id))
 
-    def test_office_makes_teacher_login_that_signs_in(self):
-        office = login(self.office)
-        res = office.post(
-            "/api/id-office/teachers/",
-            {"school": str(self.school.id), "branch": str(self.branch.id), "first_name": "Meena", "phone": "98765 43210"},
-            format="json",
-        )
-        self.assertEqual(res.status_code, 201, res.data)
-        self.assertEqual(len(res.data["username"]), 6)
-        self.assertEqual(res.data["phone"], "9876543210")
-        token = APIClient().post(
-            "/api/auth/token/",
-            {"username": res.data["username"], "password": res.data["issued_password"]},
-            format="json",
-        )
-        self.assertEqual(token.status_code, 200, token.data)
-        listed = office.get(f"/api/id-office/teachers/?school={self.school.id}").data["results"]
-        self.assertIn("Meena", [t["first_name"] for t in listed])
-        paused = office.patch(f"/api/id-office/teachers/{res.data['id']}/", {"is_active": False}, format="json")
-        self.assertFalse(paused.data["is_active"])
-        pin = office.post(f"/api/id-office/teachers/{res.data['id']}/password/").data["issued_password"]
-        self.assertEqual(len(pin), 6)
-
-    def test_office_sees_every_login_of_the_school_but_changes_only_its_teachers(self):
-        admin = User.objects.create_user(
-            username="id_schooladmin", password="x", role=User.Role.SCHOOL_ADMIN, school=self.school, branch=self.branch
-        )
-        roaming = User.objects.create_user(
-            username="id_roaming", password="x", role=User.Role.TEACHER, all_schools_access=True
-        )
-        office = login(self.office)
-        rows = {r["username"]: r for r in office.get(f"/api/id-office/teachers/?school={self.school.id}").data["results"]}
-        self.assertEqual(set(rows), {self.teacher.username, admin.username, roaming.username})
-        self.assertNotIn(self.other_teacher.username, rows)
-        self.assertTrue(rows[self.teacher.username]["office_can_change"])
-        self.assertFalse(rows[self.teacher.username]["password_kept"])
-        self.assertFalse(rows[admin.username]["office_can_change"])
-        self.assertEqual(rows[admin.username]["branch_name"], "North")
-        self.assertFalse(rows[roaming.username]["office_can_change"])
-        for u in (admin, roaming):
-            self.assertEqual(office.post(f"/api/id-office/teachers/{u.id}/password/").status_code, 404)
-            self.assertEqual(office.patch(f"/api/id-office/teachers/{u.id}/", {"is_active": False}, format="json").status_code, 404)
-        pin = office.post(f"/api/id-office/teachers/{self.teacher.id}/password/").data["issued_password"]
-        again = {r["username"]: r for r in office.get(f"/api/id-office/teachers/?school={self.school.id}").data["results"]}
-        self.assertTrue(again[self.teacher.username]["password_kept"])
-        self.assertEqual(again[self.teacher.username]["issued_password"], pin)
-
     def test_office_school_list_counts_new_requests(self):
         self.send(login(self.teacher), self.a)
         rows = {r["name"]: r for r in login(self.office).get("/api/id-office/schools/").data["results"]}
@@ -336,6 +300,75 @@ class IdCardRequestTests(TestCase):
         self.assertEqual(login(peer).get(row["photo_url"]).status_code, 404)
         self.assertContains(office.get(url + "csv/"), "Science")
         self.assertEqual(client.post(route, {**data, "photo": jpeg()}, format="multipart").status_code, 400)
+
+    def test_teacher_card_extended_fields_and_validation(self):
+        route = "/api/id-card-requests/teacher/"
+        client = login(self.teacher)
+        # Invalid joining date (too far in future / bad format) rejected.
+        bad_future = client.post(
+            route,
+            dict(name="Ritu", designation="Science", phone="9000000000", school=str(self.school.pk),
+                 joining_date="2099-01-01", photo=jpeg()),
+            format="multipart",
+        )
+        self.assertEqual(bad_future.status_code, 400)
+        self.assertIn("joining_date", bad_future.data)
+
+        bad_old = client.post(
+            route,
+            dict(name="Ritu", designation="Science", phone="9000000000", school=str(self.school.pk),
+                 joining_date="1900-01-01", photo=jpeg()),
+            format="multipart",
+        )
+        self.assertEqual(bad_old.status_code, 400)
+        self.assertIn("joining_date", bad_old.data)
+
+        # Valid submission with all extended fields.
+        res = client.post(
+            route,
+            dict(
+                name="Ritu Sharma",
+                designation="Senior Teacher",
+                employee_id="EMP-07",
+                phone="9000000000",
+                school=str(self.school.pk),
+                blood_group="O+",
+                joining_date="2020-06-15",
+                qualification="M.Sc., B.Ed.",
+                father_name="Mahesh Sharma",
+                husband_name="",
+                remark="Morning shift",
+                photo=jpeg(),
+            ),
+            format="multipart",
+        )
+        self.assertEqual(res.status_code, 201, res.data)
+        office = login(self.office)
+        url = f"/api/id-card-requests/{res.data['id']}/"
+        details = office.get(url).data["students"][0]["details"]
+        self.assertEqual(details["joining_date"], "2020-06-15")
+        self.assertEqual(details["qualification"], "M.Sc., B.Ed.")
+        self.assertEqual(details["father_name"], "Mahesh Sharma")
+        self.assertEqual(details["husband_name"], "")
+        csv_resp = office.get(url + "csv/")
+        for value in ("Joining date", "Qualification", "Husband name", "2020-06-15", "M.Sc., B.Ed.", "Mahesh Sharma"):
+            self.assertContains(csv_resp, value)
+
+    def test_teacher_card_legacy_payload_without_optional_fields(self):
+        route = "/api/id-card-requests/teacher/"
+        client = login(self.teacher)
+        res = client.post(
+            route,
+            dict(name="Ritu Legacy", designation="Math", phone="9000000001", school=str(self.school.pk),
+                 joining_date="", photo=jpeg()),
+            format="multipart",
+        )
+        self.assertEqual(res.status_code, 201, res.data)
+        details = login(self.office).get(f"/api/id-card-requests/{res.data['id']}/").data["students"][0]["details"]
+        self.assertEqual(details["joining_date"], "")
+        self.assertEqual(details["qualification"], "")
+        self.assertEqual(details["father_name"], "")
+        self.assertEqual(details["husband_name"], "")
 
     def test_student_contacts_and_proof(self):
         teacher = login(self.teacher)

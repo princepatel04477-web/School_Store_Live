@@ -325,6 +325,22 @@ CELERY_BEAT_SCHEDULE = {
         "task": "orders.send_post_delivery_fit_prompts",
         "schedule": crontab(hour=10, minute=30),  # Daily 10:30 IST
     },
+    "recover-id-card-notifications": {
+        "task": "schools.recover_id_card_notifications",
+        "schedule": crontab(minute="*/2"),  # Every 2 minutes
+    },
+    "intake-id-card-requests": {
+        "task": "schools.intake_id_card_requests",
+        "schedule": crontab(),  # Every minute: requests saved by Supabase
+    },
+    "recover-id-card-prints": {
+        "task": "schools.recover_id_card_prints",
+        "schedule": crontab(minute="*/2"),
+    },
+    "purge-id-card-print-files": {
+        "task": "schools.purge_id_card_print_files",
+        "schedule": crontab(hour=3, minute=50),  # Daily, after the other photo purges
+    },
 }
 
 # Django REST Framework & JWT Authentication
@@ -502,5 +518,37 @@ PLAY_STORE_URL = os.environ.get(
 # Firebase Cloud Messaging (FCM HTTP v1) for mobile push notifications
 # --------------------------------------------------------------------------- #
 FCM_CREDENTIALS_FILE = os.environ.get("FCM_CREDENTIALS_FILE", "")
+
+# --------------------------------------------------------------------------- #
+# Google Workspace SMTP Relay for ID Card Request Confirmations
+# Docs: https://support.google.com/a/answer/2956491
+# --------------------------------------------------------------------------- #
+EMAIL_BACKEND = os.environ.get(
+    "EMAIL_BACKEND",
+    "django.core.mail.backends.locmem.EmailBackend"
+    if "test" in sys.argv
+    else "django.core.mail.backends.console.EmailBackend"
+    if DEBUG and not os.environ.get("EMAIL_HOST")
+    else "django.core.mail.backends.smtp.EmailBackend",
+)
+EMAIL_HOST = os.environ.get("EMAIL_HOST", "smtp-relay.gmail.com")
+EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))
+EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "1") == "1"
+EMAIL_USE_SSL = os.environ.get("EMAIL_USE_SSL", "0") == "1"
+EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
+GMAIL_OAUTH_CLIENT_ID = os.environ.get("GMAIL_OAUTH_CLIENT_ID", "")
+GMAIL_OAUTH_CLIENT_SECRET = os.environ.get("GMAIL_OAUTH_CLIENT_SECRET", "")
+GMAIL_OAUTH_REFRESH_TOKEN = os.environ.get("GMAIL_OAUTH_REFRESH_TOKEN", "")
+EMAIL_TIMEOUT = int(os.environ.get("EMAIL_TIMEOUT", "15"))
+DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "idcards@schoolstore.local")
+SERVER_EMAIL = os.environ.get("SERVER_EMAIL", DEFAULT_FROM_EMAIL)
+EMAIL_REPLY_TO = os.environ.get("EMAIL_REPLY_TO", "")
+ID_CARD_OFFICE_EMAIL = os.environ.get("ID_CARD_OFFICE_EMAIL", "")
+EMAIL_NOTIFICATIONS_ENABLED = os.environ.get("EMAIL_NOTIFICATIONS_ENABLED", "1") == "1"
+EMAIL_RATE_LIMIT_PER_MINUTE = int(os.environ.get("EMAIL_RATE_LIMIT_PER_MINUTE", "30"))
+EMAIL_MAX_RETRIES = int(os.environ.get("EMAIL_MAX_RETRIES", "3"))
+APP_PUBLIC_URL = os.environ.get("APP_PUBLIC_URL", "http://localhost:5173").rstrip("/")
+ID_CARD_TEMPLATE_MAX_BYTES = int(os.environ.get("ID_CARD_TEMPLATE_MAX_BYTES", 10 * 1024 * 1024))
 
 

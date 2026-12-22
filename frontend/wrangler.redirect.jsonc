@@ -1,0 +1,7 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "school-store",
+  "main": "worker/canonicalRedirect.js",
+  "compatibility_date": "2026-09-01",
+  "services": [{ "binding": "LIVE", "service": "school-store-live" }]
+}

@@ -6,6 +6,8 @@ import { SchoolManagerView } from '../components/admin/SchoolManagerView';
 import { CityAvailabilityView } from '../components/admin/CityAvailabilityView';
 import { CityPricingView } from '../components/admin/CityPricingView';
 import { TeacherControlView } from '../components/admin/TeacherControlView';
+import { SchoolPartnersManager } from '../components/admin/SchoolPartnersManager';
+import { OrdersManagementView } from '../components/admin/OrdersManagementView';
 import '../components/admin/portal.css';
 
 export default function AdminPortal() {
@@ -72,6 +74,14 @@ export default function AdminPortal() {
           </NavLink>
 
           <NavLink
+            to="orders"
+            className={({ isActive }) => `portal-nav-tab ${isActive ? 'active' : ''}`}
+          >
+            <Receipt width={17} height={17} />
+            <span>Orders</span>
+          </NavLink>
+
+          <NavLink
             to="schools"
             className={({ isActive }) => `portal-nav-tab ${isActive ? 'active' : ''}`}
           >
@@ -102,6 +112,14 @@ export default function AdminPortal() {
             <Users width={17} height={17} />
             <span>Teachers & ID Access</span>
           </NavLink>
+
+          <NavLink
+            to="school-partners"
+            className={({ isActive }) => `portal-nav-tab ${isActive ? 'active' : ''}`}
+          >
+            <SchoolBuilding width={17} height={17} />
+            <span>School Partners</span>
+          </NavLink>
         </div>
       </nav>
 
@@ -110,11 +128,26 @@ export default function AdminPortal() {
         <Routes>
           <Route index element={<UniformCatalogView />} />
           <Route path="uniforms" element={<UniformCatalogView />} />
+          <Route
+            path="orders"
+            element={
+              <div className="admin" style={{ minHeight: 'auto', background: 'transparent' }}>
+                <OrdersManagementView
+                  scope="all"
+                  eyebrow="ORDERS & FULFILLMENT"
+                  title="All Orders"
+                  subtitle="Every order received in your scope across schools and cities. Filter, inspect, or update statuses in one place."
+                  showCityFilter
+                />
+              </div>
+            }
+          />
           <Route path="schools" element={<SchoolManagerView />} />
           <Route path="stock" element={<CityAvailabilityView />} />
           <Route path="pricing" element={<CityPricingView />} />
           <Route path="prices" element={<CityPricingView />} />
           <Route path="teachers" element={<TeacherControlView />} />
+          <Route path="school-partners" element={<SchoolPartnersManager />} />
         </Routes>
       </main>
 

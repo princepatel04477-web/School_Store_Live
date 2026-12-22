@@ -68,6 +68,7 @@ type FlowEntryState = { fromStep?: number };
 export function SelectionFlowPage({ onOpenBag }: { onOpenBag?: () => void }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const { selection, setSelection, cart, clearCart } = useStoreState();
   const { t } = useLang();
   const [fullSetOpen, setFullSetOpen] = useState(false);
@@ -234,7 +235,13 @@ export function SelectionFlowPage({ onOpenBag }: { onOpenBag?: () => void }) {
         next.set('item', item.id);
         return next;
       },
-      { replace: Boolean(itemParam), state: { sheetEntry: true } }
+      {
+        replace: Boolean(itemParam),
+        state: {
+          ...((location.state as Record<string, unknown> | null) ?? {}),
+          sheetEntry: true,
+        },
+      }
     );
   };
   const closeSheet = () => {
@@ -330,7 +337,6 @@ export function SelectionFlowPage({ onOpenBag }: { onOpenBag?: () => void }) {
   // Write the step shown into this history entry. An address without one opens at the
   // furthest step the saved answers allow, so Back to it used to jump forward again.
   // Built from the live address so it never undoes the school picker's own update.
-  const location = useLocation();
   useEffect(() => {
     const live = new URLSearchParams(window.location.search);
     if (live.get('step') === String(stepParam)) return;
@@ -341,6 +347,7 @@ export function SelectionFlowPage({ onOpenBag }: { onOpenBag?: () => void }) {
 
   const goToStep = (step: number) => {
     setStepDirection(step > currentStep ? 'forward' : 'backward');
+    const isBackward = step < currentStep;
     // The previous history entry is that step: go back to it, as the phone's back button
     // would, instead of adding an entry the phone's back button would then return from.
     if ((location.state as FlowEntryState | null)?.fromStep === step) {
@@ -348,6 +355,19 @@ export function SelectionFlowPage({ onOpenBag }: { onOpenBag?: () => void }) {
       return;
     }
     setCurrentStep(step);
+    if (isBackward) {
+      // Going backward without a matching previous entry must replace, never push,
+      // otherwise tapping Back again loops back to the step we just left.
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.set('step', String(step));
+          return next;
+        },
+        { replace: true, state: {} }
+      );
+      return;
+    }
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       next.set('step', String(step));
@@ -407,7 +427,7 @@ export function SelectionFlowPage({ onOpenBag }: { onOpenBag?: () => void }) {
       next.delete('gender');
       next.set('step', '1');
       return next;
-    });
+    }, { replace: true, state: {} });
   };
 
   const handleSelectClass = (cls: SeedClass) => {

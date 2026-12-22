@@ -14,6 +14,13 @@
 -- store_panel.sql. Django keeps: student photos (files on the store server), and making teacher logins and their
 -- passwords (Django password hashes; issued_password is encrypted with Django's key).
 --
+-- PDFs, photo copies and emails are made by Django. A request saved here starts with print_status INTAKE (the
+-- database default) and Django's schools.intake_id_card_requests task (schools/id_card_intake.py) takes it from
+-- there within a minute. Templates, PDF files, print queue filters and staff cards are answered by Django.
+--
+-- Needs Django migration schools 0031 (it stops with an error, changing nothing, on an older database). Apply it
+-- right after that migration: the version before it does not hide a teacher's own staff card from other teachers.
+--
 -- Each returns {"status", "body"}; status 0 = let Django answer. Writes never hand over after they have written.
 -- Needs store_checkout.sql, store_orders.sql (_uuid_ok), store_panel.sql and store_admin.sql (paging helpers).
 --
@@ -36,12 +43,25 @@ CREATE OR REPLACE FUNCTION store_pay._is_office(u store_pay.caller) RETURNS bool
   SELECT coalesce(u.role IN ('BOSS', 'ID_OFFICE'), false)
 $$;
 
--- IdCardRequestViewSet.get_queryset scope
+-- Python str.strip(): every Unicode whitespace character at either end.
+CREATE OR REPLACE FUNCTION store_pay._py_strip(t text) RETURNS text LANGUAGE sql IMMUTABLE AS $$
+  SELECT regexp_replace(coalesce(t, ''), '^[\s\u0085   -     　\u001c-\u001f]+|[\s\u0085   -     　\u001c-\u001f]+$', '', 'g')
+$$;
+
+-- User.state_city_ids: an admin's city stands for its whole state.
+CREATE OR REPLACE FUNCTION store_pay._in_admin_state(p_city uuid, p_admin_city uuid) RETURNS boolean
+LANGUAGE sql STABLE AS $$
+  SELECT coalesce(p_city = p_admin_city, false) OR EXISTS (
+    SELECT 1 FROM public.schools_city mine JOIN public.schools_city c ON upper(c.state) = upper(mine.state)
+    WHERE mine.id = p_admin_city AND store_pay._py_strip(mine.state) <> '' AND c.id = p_city)
+$$;
+
+-- IdCardRequestViewSet.get_queryset scope. A staff card is seen by the office and the teacher who sent it only.
 CREATE OR REPLACE FUNCTION store_pay._idcard_visible(r public.schools_idcardrequest, u store_pay.caller) RETURNS boolean
 LANGUAGE sql STABLE AS $$
-  SELECT CASE
+  SELECT (store_pay._is_office(u) OR NOT r.teacher_card OR coalesce(r.sent_by_id = u.id, false)) AND CASE
     WHEN store_pay._is_office(u) THEN true
-    WHEN u.role = 'ADMIN' THEN u.city_id IS NULL OR r.city_id = u.city_id
+    WHEN u.role = 'ADMIN' THEN u.city_id IS NULL OR store_pay._in_admin_state(r.city_id, u.city_id)
     WHEN u.role = 'TEACHER' AND u.all_schools THEN true
     WHEN u.role = 'TEACHER' AND u.branch_id IS NOT NULL THEN r.branch_id IS NOT DISTINCT FROM u.branch_id
     WHEN u.role IN ('TEACHER', 'SCHOOL_ADMIN') AND u.school_id IS NOT NULL THEN r.school_id = u.school_id
@@ -71,10 +91,6 @@ CREATE OR REPLACE FUNCTION store_pay._icontains(col text, term text) RETURNS boo
   SELECT upper(col) LIKE '%' || upper(replace(replace(replace(term, '\', '\\'), '%', '\%'), '_', '\_')) || '%'
 $$;
 
--- Python str.strip(): every Unicode whitespace character at either end.
-CREATE OR REPLACE FUNCTION store_pay._py_strip(t text) RETURNS text LANGUAGE sql IMMUTABLE AS $$
-  SELECT regexp_replace(coalesce(t, ''), '^[\s\u0085   -     　\u001c-\u001f]+|[\s\u0085   -     　\u001c-\u001f]+$', '', 'g')
-$$;
 
 -- schools.views._class_key: "Class 5" / "std 5" / "5" -> "5"
 CREATE OR REPLACE FUNCTION store_pay._class_key(p text) RETURNS text LANGUAGE plpgsql IMMUTABLE AS $$
@@ -90,6 +106,16 @@ END $$;
 
 -- ---- requests ----
 
+-- Python datetime.isoformat() of a UTC time, as the detail lists send it: "+00:00", not "Z".
+CREATE OR REPLACE FUNCTION store_pay._iso_py(ts timestamptz) RETURNS text LANGUAGE sql STABLE AS $$
+  SELECT regexp_replace(store_pay._iso_utc(ts), 'Z$', '+00:00')
+$$;
+
+CREATE OR REPLACE FUNCTION store_pay._idcard_status_label(p text) RETURNS text LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE p WHEN 'NEW' THEN 'New' WHEN 'PRINTING' THEN 'Printing' WHEN 'DELIVERED' THEN 'Delivered'
+                WHEN 'CANCELLED' THEN 'Cancelled' ELSE p END
+$$;
+
 -- IdCardRequestSerializer
 CREATE OR REPLACE FUNCTION store_pay._idcard_row(r public.schools_idcardrequest) RETURNS jsonb LANGUAGE sql STABLE AS $$
   SELECT jsonb_build_object(
@@ -97,12 +123,28 @@ CREATE OR REPLACE FUNCTION store_pay._idcard_row(r public.schools_idcardrequest)
     'school_code', sc.code, 'branch', r.branch_id,
     'branch_name', CASE WHEN r.branch_id IS NULL THEN NULL ELSE store_pay._branch_name(r.branch_id) END,
     'city_name', ci.name, 'sent_by_name', r.sent_by_name, 'note', r.note, 'status', r.status,
-    'status_label', CASE r.status WHEN 'NEW' THEN 'New' WHEN 'PRINTING' THEN 'Printing'
-                                  WHEN 'DELIVERED' THEN 'Delivered' WHEN 'CANCELLED' THEN 'Cancelled' ELSE r.status END,
+    'status_label', store_pay._idcard_status_label(r.status),
+    'template', r.template_id, 'template_name', t.name, 'template_version', t.version,
+    'status_changed_by_name', CASE WHEN cb.id IS NULL THEN ''
+      ELSE coalesce(nullif(btrim(cb.first_name || ' ' || cb.last_name), ''), cb.username) END,
+    'status_changed_at', store_pay._iso_local(r.status_changed_at),
+    'print_status', r.print_status,
+    'print_status_label', CASE r.print_status
+      WHEN 'LEGACY' THEN 'Legacy (no template pinned)' WHEN 'INTAKE' THEN 'Received, getting ready'
+      WHEN 'PENDING' THEN 'Pending generation' WHEN 'GENERATING' THEN 'Generating PDF'
+      WHEN 'READY' THEN 'Ready to print' WHEN 'NEEDS_TEMPLATE' THEN 'Missing template'
+      WHEN 'FAILED' THEN 'Generation failed' WHEN 'PURGED' THEN 'Print file removed (photo privacy)'
+      ELSE r.print_status END,
+    'print_error', r.print_error, 'print_page_count', r.print_page_count,
+    'print_generated_at', store_pay._iso_local(r.print_generated_at), 'print_version', r.print_version,
+    'print_metadata', r.print_metadata - 'cards', 'has_print_pdf', r.print_artifact <> '',
+    'teacher_card', r.teacher_card,
     'office_note', r.office_note, 'student_count', r.student_count,
     'created_at', store_pay._iso_local(r.created_at), 'updated_at', store_pay._iso_local(r.updated_at))
   FROM public.schools_school sc
   LEFT JOIN public.schools_city ci ON ci.id = r.city_id
+  LEFT JOIN public.schools_idcardtemplate t ON t.id = r.template_id
+  LEFT JOIN public.accounts_user cb ON cb.id = r.status_changed_by_id
   WHERE sc.id = r.school_id
 $$;
 
@@ -112,7 +154,11 @@ LANGUAGE sql STABLE AS $$
   SELECT store_pay._idcard_row(r) || jsonb_build_object('students', coalesce((
     SELECT jsonb_agg(jsonb_build_object(
              'id', x.id::text, 'student', x.student_id::text, 'details', x.details,
-             'photo_url', CASE WHEN s.id IS NULL OR coalesce(s.photo, '') = '' THEN NULL
+             'photo_url', CASE WHEN r.teacher_card THEN '/api/id-card-requests/' || r.id || '/portrait/'
+                               WHEN x.portrait_snapshot <> '' THEN
+                                 '/api/id-card-requests/' || r.id || '/rows/' || x.id || '/photo/?v='
+                                 || floor(extract(epoch FROM r.created_at))::bigint
+                               WHEN s.id IS NULL OR coalesce(s.photo, '') = '' OR x.photo_pinned THEN NULL
                                ELSE CASE WHEN store_pay._is_office(u) THEN '/api/id-office/students/' ELSE '/api/students/' END
                                     || s.id || '/photo/?v='
                                     || coalesce(floor(extract(epoch FROM s.updated_at))::bigint, 0) END,
@@ -120,7 +166,35 @@ LANGUAGE sql STABLE AS $$
            ORDER BY x.details -> 'class_name', x.details -> 'section', x.details -> 'name', x.id)
     FROM public.schools_idcardrequeststudent x
     LEFT JOIN public.schools_student s ON s.id = x.student_id
-    WHERE x.request_id = r.id), '[]'::jsonb))
+    WHERE x.request_id = r.id), '[]'::jsonb),
+    'status_events', coalesce((
+      SELECT jsonb_agg(jsonb_build_object(
+               'id', e.id::text, 'from_status', e.from_status, 'to_status', e.to_status, 'note', e.note,
+               'changed_by_name', e.changed_by_name, 'created_at', store_pay._iso_py(e.created_at))
+             ORDER BY e.created_at DESC)
+      FROM (SELECT * FROM public.schools_idcardrequeststatusevent WHERE request_id = r.id
+            ORDER BY created_at DESC LIMIT 30) e), '[]'::jsonb),
+    'notifications', CASE WHEN store_pay._is_office(u) OR u.role = 'SCHOOL_ADMIN' THEN coalesce((
+      SELECT jsonb_agg(jsonb_build_object(
+               'id', n.id::text, 'recipient_email', n.recipient_email, 'recipient_role', n.recipient_role,
+               'status', n.status,
+               'status_label', CASE n.status WHEN 'QUEUED' THEN 'Queued' WHEN 'SENDING' THEN 'Sending'
+                 WHEN 'SENT' THEN 'Sent' WHEN 'FAILED' THEN 'Failed'
+                 WHEN 'AMBIGUOUS' THEN 'Delivery uncertain (check SMTP)' WHEN 'SKIPPED' THEN 'Skipped'
+                 ELSE n.status END,
+               'attempts', n.attempts, 'max_attempts', n.max_attempts, 'last_error', n.last_error,
+               'sent_at', store_pay._iso_py(n.sent_at), 'created_at', store_pay._iso_py(n.created_at))
+             ORDER BY n.created_at DESC)
+      FROM (SELECT * FROM public.schools_idcardnotificationevent WHERE request_id = r.id
+            ORDER BY created_at DESC LIMIT 20) n), '[]'::jsonb) ELSE '[]'::jsonb END,
+    'print_versions', CASE WHEN store_pay._is_office(u) THEN coalesce((
+      SELECT jsonb_agg(jsonb_build_object(
+               'version', a.version, 'template_version', a.metadata -> 'template_version', 'page_count', a.page_count,
+               'created_at', store_pay._iso_py(a.created_at), 'printed_at', store_pay._iso_py(a.printed_at),
+               'available', a.file <> '')
+             ORDER BY a.version DESC)
+      FROM (SELECT * FROM public.schools_idcardprintartifact WHERE request_id = r.id
+            ORDER BY version DESC LIMIT 30) a), '[]'::jsonb) ELSE '[]'::jsonb END)
 $$;
 
 -- GET /api/id-card-requests/   filters: school, branch, status, search; BoundedPageNumberPagination (25, max 50)
@@ -172,6 +246,9 @@ END $$;
 -- _card_details(student): what the card shows, copied when sent.
 CREATE OR REPLACE FUNCTION store_pay._card_details(s public.schools_student) RETURNS jsonb LANGUAGE sql STABLE AS $$
   SELECT jsonb_build_object(
+    'card_number', coalesce(nullif(s.card_number, ''), s.id::text),
+    'father_name', s.father_name, 'mother_name', s.mother_name,
+    'father_mobile', s.father_mobile, 'mother_mobile', s.mother_mobile, 'remark', s.remark,
     'name', s.name, 'gr_number', s.gr_number,
     'class_name', CASE WHEN s.grade_id IS NOT NULL THEN (SELECT g.name FROM public.schools_grade g WHERE g.id = s.grade_id)
                        ELSE s.class END,
@@ -257,12 +334,17 @@ BEGIN
   SELECT coalesce(nullif(btrim(x.first_name || ' ' || x.last_name), ''), x.username) INTO sender
   FROM public.accounts_user x WHERE x.id = u.id;
   INSERT INTO public.schools_idcardrequest (id, request_number, school_id, branch_id, city_id, sent_by_id, sent_by_name,
-                                           note, status, office_note, student_count, created_at, updated_at)
+                                           note, status, office_note, student_count, created_at, updated_at,
+                                           status_changed_by_id, status_changed_at)
   VALUES (gen_random_uuid(), store_pay._idcard_number(), first_kid.school_id,
           CASE WHEN cardinality(branch_ids) = 1 THEN branch_ids[1] END, first_kid.city_id,
           CASE WHEN sender IS NULL THEN NULL ELSE u.id END, coalesce(sender, u.username), v_note, 'NEW', '',
-          cardinality(kids), now(), now())
-  RETURNING * INTO r;
+          cardinality(kids), now(), now(), CASE WHEN sender IS NULL THEN NULL ELSE u.id END, now())
+  RETURNING * INTO r;  -- print_status is INTAKE by default: Django now makes the photo copies, PDF and emails
+  INSERT INTO public.schools_idcardrequeststatusevent (id, request_id, from_status, to_status, note, changed_by_id,
+                                                      changed_by_name, created_at)
+  VALUES (gen_random_uuid(), r.id, '', 'NEW', coalesce(nullif(v_note, ''), 'Student ID card request submitted.'),
+          r.sent_by_id, r.sent_by_name, r.created_at);
   INSERT INTO public.schools_idcardrequeststudent (id, request_id, student_id, details)
   SELECT gen_random_uuid(), r.id, k.id, store_pay._card_details(k) FROM unnest(kids) k;
   UPDATE public.schools_student SET id_card_sent_at = now() WHERE id = ANY (ids);
@@ -277,6 +359,7 @@ DECLARE
   d jsonb := p_data;
   r public.schools_idcardrequest;
   new_status text;
+  old_status text;
   v_office text;
 BEGIN
   IF gate IS NOT NULL THEN RETURN gate; END IF;
@@ -294,9 +377,39 @@ BEGIN
     v_office := store_pay._note_value(d -> 'office_note');
     IF v_office IS NULL THEN RETURN store_pay._to_django(); END IF;
   END IF;
-  UPDATE public.schools_idcardrequest
-  SET status = new_status, office_note = coalesce(v_office, schools_idcardrequest.office_note), updated_at = now()
-  WHERE id = r.id RETURNING * INTO r;
+  old_status := r.status;
+  -- NEXT_STATUS: cancelled is final.
+  IF new_status <> old_status AND NOT (CASE old_status
+       WHEN 'NEW' THEN new_status IN ('PRINTING', 'CANCELLED')
+       WHEN 'PRINTING' THEN new_status IN ('DELIVERED', 'NEW', 'CANCELLED')
+       WHEN 'DELIVERED' THEN new_status = 'PRINTING' ELSE false END) THEN
+    RETURN store_pay._ret(400, jsonb_build_object('status', format('A request that is %s cannot move to %s.',
+      store_pay._idcard_status_label(old_status), store_pay._idcard_status_label(new_status))));
+  END IF;
+  -- Requests from before templates existed (LEGACY) are printed from the list, without a PDF.
+  IF new_status = 'PRINTING' AND old_status <> 'PRINTING' AND r.print_status NOT IN ('LEGACY', 'READY') THEN
+    RETURN store_pay._ret(400, '{"status": "Generate the print-ready PDF before moving this request to Printing."}');
+  END IF;
+  UPDATE public.schools_idcardrequest q
+  SET status = new_status, office_note = coalesce(v_office, q.office_note), updated_at = now(),
+      status_changed_by_id = CASE WHEN new_status <> old_status THEN u.id ELSE q.status_changed_by_id END,
+      status_changed_at = CASE WHEN new_status <> old_status THEN now() ELSE q.status_changed_at END,
+      -- A PDF still being made is dropped when it finishes.
+      print_token = CASE WHEN new_status = 'CANCELLED' THEN '' ELSE q.print_token END,
+      print_error = CASE WHEN new_status = 'CANCELLED' AND q.print_status IN ('INTAKE', 'PENDING', 'GENERATING')
+                         THEN 'Cancelled before the PDF was made.' ELSE q.print_error END,
+      print_status = CASE WHEN new_status = 'CANCELLED' AND q.print_status IN ('INTAKE', 'PENDING', 'GENERATING')
+                          THEN 'FAILED' ELSE q.print_status END
+  WHERE q.id = r.id RETURNING * INTO r;
+  IF new_status = 'PRINTING' AND old_status <> 'PRINTING' THEN
+    UPDATE public.schools_idcardprintartifact a SET printed_at = now()
+    WHERE a.request_id = r.id AND a.version = r.print_version AND a.printed_at IS NULL;
+  END IF;
+  INSERT INTO public.schools_idcardrequeststatusevent (id, request_id, from_status, to_status, note, changed_by_id,
+                                                      changed_by_name, created_at)
+  SELECT gen_random_uuid(), r.id, old_status, new_status, coalesce(v_office, ''), x.id,
+         coalesce(nullif(btrim(x.first_name || ' ' || x.last_name), ''), x.username), clock_timestamp()
+  FROM public.accounts_user x WHERE x.id = u.id;
   IF new_status = 'CANCELLED' THEN
     -- The cards were not made: these students show "Not sent" again, unless a newer request carries them.
     UPDATE public.schools_student s SET id_card_sent_at = NULL
@@ -327,6 +440,11 @@ CREATE OR REPLACE FUNCTION store_pay._csv_value(v jsonb) RETURNS text LANGUAGE s
               WHEN 'number' THEN v #>> '{}' ELSE coalesce(v::text, '') END
 $$;
 
+-- A value a spreadsheet would run as a formula gets a leading '.
+CREATE OR REPLACE FUNCTION store_pay._csv_safe(v jsonb) RETURNS text LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE WHEN store_pay._py_strip(store_pay._csv_value(v)) ~ '^[=+@-]' THEN '''' ELSE '' END || store_pay._csv_value(v)
+$$;
+
 -- GET /api/id-card-requests/<id>/csv/   -> {"filename", "text"}; the Worker sends it as a text/csv download.
 CREATE OR REPLACE FUNCTION store_pay.idcard_csv(p_id text) RETURNS json LANGUAGE plpgsql STABLE AS $$
 DECLARE
@@ -345,21 +463,35 @@ BEGIN
                           to_char(r.created_at AT TIME ZONE 'Asia/Kolkata', 'DD Mon YYYY'))
     || E'\r\n'
     || store_pay._csv_row('Name', 'GR number', 'Class', 'Section', 'Gender', 'Date of birth', 'Blood group',
-                          'Father or guardian', 'Phone', 'Address', 'Photo')
+                          'Guardian', 'Phone', 'Address', 'Photo', 'Card type', 'Unique ID', 'Father', 'Father mobile',
+                          'Mother', 'Mother mobile', 'Remark', 'Designation', 'Employee ID', 'Joining date',
+                          'Qualification', 'Husband name')
     || coalesce((SELECT string_agg(store_pay._csv_row(
-         store_pay._csv_value(x.details -> 'name'), store_pay._csv_value(x.details -> 'gr_number'),
-         store_pay._csv_value(x.details -> 'class_name'), store_pay._csv_value(x.details -> 'section'),
-         store_pay._csv_value(x.details -> 'gender'), store_pay._csv_value(x.details -> 'date_of_birth'),
-         store_pay._csv_value(x.details -> 'blood_group'), store_pay._csv_value(x.details -> 'father_or_guardian_name'),
-         store_pay._csv_value(x.details -> 'phone'), store_pay._csv_value(x.details -> 'address'),
+         store_pay._csv_safe(x.details -> 'name'), store_pay._csv_safe(x.details -> 'gr_number'),
+         store_pay._csv_safe(x.details -> 'class_name'), store_pay._csv_safe(x.details -> 'section'),
+         store_pay._csv_safe(x.details -> 'gender'), store_pay._csv_safe(x.details -> 'date_of_birth'),
+         store_pay._csv_safe(x.details -> 'blood_group'), store_pay._csv_safe(x.details -> 'father_or_guardian_name'),
+         store_pay._csv_safe(x.details -> 'phone'), store_pay._csv_safe(x.details -> 'address'),
          CASE WHEN x.details -> 'has_photo' IS NOT NULL AND x.details -> 'has_photo' NOT IN
-                   ('false', 'null', '0', '""', '[]', '{}') THEN 'Yes' ELSE 'No' END),
+                   ('false', 'null', '0', '""', '[]', '{}') THEN 'Yes' ELSE 'No' END,
+         CASE WHEN r.teacher_card THEN 'Teacher' ELSE 'Student' END,
+         store_pay._csv_safe(x.details -> 'card_number'), store_pay._csv_safe(x.details -> 'father_name'),
+         store_pay._csv_safe(x.details -> 'father_mobile'), store_pay._csv_safe(x.details -> 'mother_name'),
+         store_pay._csv_safe(x.details -> 'mother_mobile'), store_pay._csv_safe(x.details -> 'remark'),
+         store_pay._csv_safe(x.details -> 'designation'), store_pay._csv_safe(x.details -> 'employee_id'),
+         store_pay._csv_safe(x.details -> 'joining_date'), store_pay._csv_safe(x.details -> 'qualification'),
+         store_pay._csv_safe(x.details -> 'husband_name')),
          '' ORDER BY x.details -> 'class_name', x.details -> 'section', x.details -> 'name', x.id)
        FROM public.schools_idcardrequeststudent x WHERE x.request_id = r.id), '');
   RETURN store_pay._ret(200, jsonb_build_object('filename', r.request_number || '.csv', 'text', out));
 END $$;
 
 -- ---- the ID office panel ----
+
+CREATE OR REPLACE FUNCTION store_pay._has_card_design(p_school uuid, p_type text) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM public.schools_idcardtemplate t
+                 WHERE t.school_id = p_school AND t.card_type = p_type AND t.is_active)
+$$;
 
 -- GET /api/id-office/schools/  (search, has_new; 25 a page)  and  /api/id-office/schools/<id>/
 CREATE OR REPLACE FUNCTION store_pay.office_schools(p_id text DEFAULT '', p_filters jsonb DEFAULT '{}', p_base text DEFAULT '',
@@ -380,6 +512,9 @@ BEGIN
     RETURN store_pay._ret(200, jsonb_build_object(
       'id', sc.id::text, 'name', sc.name, 'code', sc.code,
       'city_name', (SELECT name FROM public.schools_city WHERE id = sc.city_id), 'active', sc.active,
+      'contact_email', sc.contact_email, 'id_card_notification_emails', sc.id_card_notification_emails,
+      'student_template_active', store_pay._has_card_design(sc.id, 'STUDENT'),
+      'teacher_template_active', store_pay._has_card_design(sc.id, 'TEACHER'),
       'branches', coalesce((SELECT jsonb_agg(jsonb_build_object('id', b.id::text, 'name', coalesce(nullif(b.name, ''), sc.name))
                                              ORDER BY b.name, b.id)
                             FROM public.schools_schoolbranch b WHERE b.school_id = sc.id), '[]'::jsonb)));
@@ -395,7 +530,9 @@ BEGIN
              'teacher_count', (SELECT count(*) FROM public.accounts_user t
                                WHERE t.school_id = x.id AND t.role = 'TEACHER' AND t.is_active),
              'new_request_count', (SELECT count(*) FROM public.schools_idcardrequest q
-                                   WHERE q.school_id = x.id AND q.status = 'NEW'))
+                                   WHERE q.school_id = x.id AND q.status = 'NEW'),
+             'student_template_active', store_pay._has_card_design(x.id, 'STUDENT'),
+             'teacher_template_active', store_pay._has_card_design(x.id, 'TEACHER'))
            ORDER BY x.name, x.id)
     FROM (SELECT * FROM public.schools_school s WHERE store_pay._office_school_ok(s, f)
           ORDER BY s.name, s.id OFFSET (pg.pg - 1) * size LIMIT size) x), '[]'::jsonb)));

@@ -1,8 +1,8 @@
 /* Native Top Bar and Bottom Tab Bar Styling */
 
 :root {
-  --native-top-height: 48px;
-  --native-tab-height: 56px;
+  --native-top-height: 56px;
+  --native-tab-height: 64px;
 }
 
 .is-native-shell {
@@ -29,7 +29,7 @@
   padding-left: 12px;
   padding-right: 12px;
   z-index: 1000;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+  border-bottom: 1px solid var(--line);
 }
 
 .native-top-left {
@@ -158,18 +158,26 @@
 }
 
 .native-tab-item.active {
-  color: #2E8B57; /* Active tab in #2E8B57 */
+  color: var(--brand);
+  font-weight: 700;
 }
 
 .native-tab-icon {
   display: flex;
   align-items: center;
   justify-content: center;
-  margin-bottom: 2px;
+  margin-bottom: 4px;
+  width: 48px;
+  height: 28px;
+  border-radius: var(--radius-lg, 6px);
+}
+
+.native-tab-item.active .native-tab-icon {
+  background: var(--brand-tint);
 }
 
 .native-tab-label {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1;
 }

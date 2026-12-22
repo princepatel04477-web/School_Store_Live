@@ -4,9 +4,10 @@ from pathlib import Path
 from PIL import Image, ImageOps
 
 from django.conf import settings
+from django.db import transaction
 from django.db.models import Q
 from django.db.models.deletion import ProtectedError
-from rest_framework import viewsets
+from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.parsers import FormParser, MultiPartParser
@@ -213,29 +214,97 @@ class ProductViewSet(
                 request=self.request,
             )
 
-    def perform_destroy(self, instance):
-        user = self.request.user
+    def _check_delete_permission(self, user, instance):
+        if getattr(user, "role", None) not in ("BOSS", "ADMIN") and not getattr(user, "is_superuser", False):
+            raise PermissionDenied("Only Boss and Admin can delete listings.")
         if getattr(user, "role", None) == "ADMIN" and user.city_id:
             if instance.city_id and not user.manages_city(instance.city_id):
                 raise PermissionDenied("Admins can only delete products for their own state.")
             if instance.school and instance.school.city_id and not user.manages_city(instance.school.city_id):
                 raise PermissionDenied("Admins can only delete products for schools in their own state.")
+            if instance.city_id is None and instance.school_id is None:
+                raise PermissionDenied("Only Boss can delete shared products that apply to all states.")
 
-        if self.request.query_params.get("permanent") == "true":
-            try:
-                instance.delete()
-            except ProtectedError as exc:
-                raise ValidationError(
-                    {"detail": "This listing has order or inventory records. Deactivate it to preserve its history."}
-                ) from exc
-            invalidate_catalog_cache()
-            return
+    @staticmethod
+    def _product_history_reasons(instance, variant_ids):
+        from analytics.models import DailyProductTotal
+        from inventory.models import StockBalance, StockMovement
+        from orders.models import OrderItem
+        from partners.models import SchoolCommissionLedger, SchoolCommissionRuleItem
+        from .models import SizingSample
 
+        reasons = []
+        if variant_ids and OrderItem.objects.filter(variant_id__in=variant_ids).exists():
+            reasons.append("order history")
+        if variant_ids and StockMovement.objects.filter(variant_id__in=variant_ids).exists():
+            reasons.append("stock ledger movements")
+        if variant_ids and StockBalance.objects.filter(variant_id__in=variant_ids).exists():
+            reasons.append("stock balance records")
+        if DailyProductTotal.objects.filter(product_id=instance.pk).exists():
+            reasons.append("sales analytics")
+        if (
+            SchoolCommissionLedger.objects.filter(product_id=instance.pk).exists()
+            or SchoolCommissionRuleItem.objects.filter(product_id=instance.pk).exists()
+        ):
+            reasons.append("commission records")
+        if SizingSample.objects.filter(product_id=instance.pk).exists():
+            reasons.append("sizing history")
+        return reasons
+
+    @staticmethod
+    def _archive_product(instance):
         instance.active = False
         instance.paused_by_school = False
         instance.save(update_fields=["active", "paused_by_school", "updated_at"])
         instance.variants.all().update(active=False, paused_by_school=False)
         invalidate_catalog_cache()
+
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        user = request.user
+        self._check_delete_permission(user, instance)
+
+        permanent = str(request.query_params.get("permanent", "")).lower() in ("true", "1")
+        if not permanent:
+            with transaction.atomic():
+                self._archive_product(instance)
+            return Response(status=status.HTTP_204_NO_CONTENT)
+
+        with transaction.atomic():
+            locked = Product.objects.select_for_update(of=("self",)).select_related("school", "category").get(pk=instance.pk)
+            variant_ids = list(locked.variants.values_list("id", flat=True))
+            reasons = self._product_history_reasons(locked, variant_ids)
+            if not reasons:
+                try:
+                    with transaction.atomic():
+                        locked.delete()
+                except ProtectedError:
+                    reasons = ["order or inventory records"]
+                else:
+                    invalidate_catalog_cache()
+                    return Response(status=status.HTTP_204_NO_CONTENT)
+
+            self._archive_product(locked)
+            locked.refresh_from_db()
+            detail = (
+                f'Archived "{locked.name}" instead of deleting it to preserve '
+                f"{', '.join(reasons)}."
+            )
+            return Response(
+                {
+                    "action": "archived",
+                    "archived": True,
+                    "deleted": False,
+                    "reasons": reasons,
+                    "detail": detail,
+                    "product": self.get_serializer(locked).data,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+    def perform_destroy(self, instance):
+        self._check_delete_permission(self.request.user, instance)
+        self._archive_product(instance)
 
 
 

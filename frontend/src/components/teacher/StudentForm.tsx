@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useRef, useState } from 'react';
 import { api, ApiError, sendForm } from '../../api';
-import { compressImage } from '../../utils/imageCompression';
 import { StudentPhoto } from './StudentPhoto';
+import { PortraitCapture } from '../idcard/PortraitCapture';
+import { idCardRequests } from '../idcard/idCardRequests';
 import './teacher.css';
 
 export const STANDARDS = [
@@ -21,6 +22,13 @@ export type TeacherStudent = {
   gender: string;
   date_of_birth?: string | null;
   blood_group?: string;
+  father_name?: string;
+  mother_name?: string;
+  father_mobile?: string;
+  mother_mobile?: string;
+  card_number?: string;
+  government_proof_last4?: string;
+  remark?: string;
   father_or_guardian_name?: string;
   roster_phone?: string;
   address?: string;
@@ -32,9 +40,6 @@ export type TeacherStudent = {
   branch_name?: string | null;
   city?: string | null;
   grade?: string | null;
-  /** Amber "Not sent" until the teacher sends the card to the ID office. */
-  id_card_status?: 'SENT' | 'NOT_SENT';
-  id_card_sent_at?: string | null;
 };
 
 /** The server keeps "Class 1"; the picker uses "1". Map either form to a picker value. */
@@ -60,8 +65,8 @@ export function missingForIdCard(s: TeacherStudent): string[] {
   if (!s.photo_url) missing.push('photo');
   if (!s.date_of_birth) missing.push('date of birth');
   if (!s.blood_group) missing.push('blood group');
-  if (!s.father_or_guardian_name) missing.push('parent name');
-  if (!s.roster_phone) missing.push('parent phone');
+  if (!s.father_or_guardian_name && !s.father_name && !s.mother_name) missing.push('parent name');
+  if (!s.roster_phone && !s.father_mobile && !s.mother_mobile) missing.push('parent phone');
   if (!s.address) missing.push('address');
   return missing;
 }
@@ -87,15 +92,22 @@ export function StudentForm({ student, defaults, schoolId, branchId, onSaved }: 
   const [gender, setGender] = useState(student?.gender?.toUpperCase() === 'FEMALE' ? 'FEMALE' : 'MALE');
   const [dob, setDob] = useState(student?.date_of_birth || '');
   const [bloodGroup, setBloodGroup] = useState(student?.blood_group || '');
+  const [card, setCard] = useState({
+    father_name: student?.father_name || '', mother_name: student?.mother_name || '',
+    father_mobile: student?.father_mobile || '', mother_mobile: student?.mother_mobile || '',
+    card_number: student?.card_number || '', government_proof_last4: student?.government_proof_last4 || '',
+    remark: student?.remark || '',
+  });
   const [guardian, setGuardian] = useState(student?.father_or_guardian_name || '');
   const [phone, setPhone] = useState(student?.roster_phone || '');
   const [address, setAddress] = useState(student?.address || '');
 
+  const submittingRef = useRef(false);
   const [photoBlob, setPhotoBlob] = useState<Blob | null>(null);
   const [photoPreview, setPhotoPreview] = useState('');
-  const [preparing, setPreparing] = useState(false);
   const [consent, setConsent] = useState(Boolean(student?.photo_consent_at));
   const [saving, setSaving] = useState(false);
+  const [sendToOffice, setSendToOffice] = useState(false);
   const [error, setError] = useState('');
   const [confirmPhotoRemove, setConfirmPhotoRemove] = useState(false);
   const [removingPhoto, setRemovingPhoto] = useState(false);
@@ -117,27 +129,9 @@ export function StudentForm({ student, defaults, schoolId, branchId, onSaved }: 
     }
   };
 
-  useEffect(() => () => {
-    if (photoPreview) URL.revokeObjectURL(photoPreview);
-  }, [photoPreview]);
-
-  const pickPhoto = async (file: File | undefined) => {
-    if (!file) return;
-    setError('');
-    setPreparing(true);
-    try {
-      const { blob } = await compressImage(file, 1200, 900_000, 0.85);
-      setPhotoBlob(blob);
-      setPhotoPreview(URL.createObjectURL(blob));
-    } catch {
-      setError('That photo could not be opened. Take it again or choose another one.');
-    } finally {
-      setPreparing(false);
-    }
-  };
-
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current || saving) return;
     setError('');
     const digits = phone.replace(/\D/g, '');
     if (digits && digits.length !== 10) {
@@ -152,8 +146,13 @@ export function StudentForm({ student, defaults, schoolId, branchId, onSaved }: 
       setError('Choose a school at the top of the page first.');
       return;
     }
+    submittingRef.current = true;
     setSaving(true);
     try {
+      // A list row may leave out some card fields, so only send the ones that were changed here.
+      const cardChanges = isNew
+        ? card
+        : Object.fromEntries(Object.entries(card).filter(([k, v]) => v !== (student?.[k as keyof typeof card] || '')));
       const body: Record<string, unknown> = {
         name: name.trim(),
         gr_number: grNumber.trim(),
@@ -162,6 +161,7 @@ export function StudentForm({ student, defaults, schoolId, branchId, onSaved }: 
         gender,
         date_of_birth: dob || null,
         blood_group: bloodGroup,
+        ...cardChanges,
         father_or_guardian_name: guardian.trim(),
         roster_phone: digits,
         address: address.trim(),
@@ -189,50 +189,45 @@ export function StudentForm({ student, defaults, schoolId, branchId, onSaved }: 
       }
       setPhotoBlob(null);
       setPhotoPreview('');
+      if (sendToOffice) {
+        try {
+          const batch = await idCardRequests.send([saved.id], '');
+          onSaved(saved, `Saved and sent to the ID office · ${batch.request_number}`);
+        } catch (err) {
+          onSaved(saved, 'Student saved. ID office submission failed. ' +
+            (err instanceof ApiError ? err.message : 'Check the requests list before retrying.'));
+        }
+        return;
+      }
       onSaved(saved);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not save. Check the internet and try again.');
     } finally {
+      submittingRef.current = false;
       setSaving(false);
     }
   };
 
-  const busy = saving || preparing || removingPhoto;
-  const hasPhoto = Boolean(photoPreview || student?.photo_url);
+  const busy = saving || removingPhoto;
 
   return (
     <form className="tp-form" onSubmit={submit} noValidate={false}>
-      <section className="tp-photo-block" aria-label="ID card photo">
-        <StudentPhoto url={student?.photo_url} localUrl={photoPreview} name={name} size={96} />
-        <div className="tp-photo-actions">
-          <b>ID card photo</b>
-          <small>Plain background, face straight to the camera.</small>
-          <label className="tp-btn tp-btn-primary">
-            {preparing ? 'Preparing photo...' : hasPhoto ? 'Take a new photo' : 'Take photo'}
-            <input
-              type="file"
-              accept="image/*"
-              capture="environment"
-              disabled={busy}
-              onChange={(e) => {
-                void pickPhoto(e.target.files?.[0]);
-                e.target.value = '';
-              }}
-            />
-          </label>
-          <label className="tp-btn">
-            Choose from gallery
-            <input
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              disabled={busy}
-              onChange={(e) => {
-                void pickPhoto(e.target.files?.[0]);
-                e.target.value = '';
-              }}
-            />
-          </label>
-        </div>
+      <section aria-label="ID card photo">
+        <PortraitCapture
+          label="ID card photo"
+          helperText="Plain background, face straight to the camera."
+          hasExisting={Boolean(student?.photo_url)}
+          disabled={busy}
+          renderPreview={(localUrl) => (
+            <StudentPhoto url={student?.photo_url} localUrl={localUrl || photoPreview} name={name} size={96} />
+          )}
+          onChange={(blob, preview) => {
+            setPhotoBlob(blob);
+            setPhotoPreview(preview);
+            if (blob) setError('');
+          }}
+          onError={(msg) => setError(msg)}
+        />
       </section>
 
       {(photoBlob || !student?.photo_consent_at) && (
@@ -324,14 +319,46 @@ export function StudentForm({ student, defaults, schoolId, branchId, onSaved }: 
       </div>
       <label className="tp-field">
         <span>Date of birth</span>
-        <input type="date" value={dob} onChange={(e) => setDob(e.target.value)} />
+        <input type="date" data-birthdate="true" max={new Date().toLocaleDateString('sv-SE')} value={dob} onChange={(e) => setDob(e.target.value)} />
       </label>
       <label className="tp-field">
-        <span>Father / mother / guardian name</span>
+        <span>Unique ID</span>
+        <input value={card.card_number} maxLength={32} placeholder={student?.id || 'Assigned automatically if blank'}
+          pattern="[A-Za-z0-9][A-Za-z0-9\/\-]{0,31}" title="Start with a letter or digit. Slashes and hyphens are allowed."
+          onChange={e => setCard({...card, card_number: e.target.value.toUpperCase()})} />
+      </label>
+      {(['father', 'mother'] as const).map(parent => {
+        const label = parent === 'father' ? 'Father' : 'Mother';
+        const nameKey = `${parent}_name` as const;
+        const phoneKey = `${parent}_mobile` as const;
+        return <div key={parent} className="tp-family">
+          <label className="tp-field"><span>{label}’s name</span>
+            <input autoComplete="off" maxLength={150} value={card[nameKey]}
+              onChange={e => setCard({...card, [nameKey]: e.target.value})} />
+          </label>
+          <label className="tp-field"><span>{label}’s mobile</span>
+            <input type="tel" autoComplete="off" inputMode="numeric" pattern="[0-9]{10}" maxLength={10}
+              placeholder="10 digits" value={card[phoneKey]}
+              onChange={e => setCard({...card, [phoneKey]: e.target.value.replace(/[^0-9]/g, '')})} />
+          </label>
+        </div>;
+      })}
+      <label className="tp-field">
+        <span>Government proof (optional)</span>
+        <input inputMode="numeric" autoComplete="off" maxLength={4} pattern="[0-9]{4}" placeholder="Last 4 digits only"
+          value={card.government_proof_last4} onChange={e => setCard({...card, government_proof_last4:e.target.value})} />
+      </label>
+      <label className="tp-field">
+        <span>Remark</span>
+        <textarea rows={2} maxLength={500} value={card.remark} placeholder="Notes for the ID office"
+          onChange={e => setCard({...card, remark:e.target.value})} />
+      </label>
+      <label className="tp-field">
+        <span>Guardian or previous parent name (optional)</span>
         <input value={guardian} onChange={(e) => setGuardian(e.target.value)} autoComplete="off" />
       </label>
       <label className="tp-field">
-        <span>Parent phone (10 digits)</span>
+        <span>Parent login phone (10 digits)</span>
         <input
           value={phone}
           onChange={(e) => setPhone(e.target.value)}
@@ -347,8 +374,13 @@ export function StudentForm({ student, defaults, schoolId, branchId, onSaved }: 
 
       {error && <p className="tp-error" role="alert">{error}</p>}
 
+      <label className="tp-check">
+        <input type="checkbox" checked={sendToOffice} disabled={busy} onChange={e => setSendToOffice(e.target.checked)} />
+        Send this student's details to the ID card office after saving
+      </label>
+      <small>Saving alone updates the class list. Only submitted requests appear in the ID office.</small>
       <button type="submit" className="tp-btn tp-btn-primary tp-btn-full" disabled={busy}>
-        {saving ? 'Saving...' : isNew ? 'Save student' : 'Save form'}
+        {saving ? 'Saving...' : sendToOffice ? 'Save and send to ID office' : isNew ? 'Save student' : 'Save form'}
       </button>
     </form>
   );

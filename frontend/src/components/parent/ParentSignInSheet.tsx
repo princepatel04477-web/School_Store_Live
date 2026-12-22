@@ -7,6 +7,7 @@ import { classLabel as translateClass } from '../../i18n/labels';
 import { useAuth } from '../../auth';
 import { SchoolCrest } from '../school/SchoolCrest';
 import { EASING } from '../../motion/motionConfig';
+import { parseIndianPhone, sanitizePhoneInput } from '../../utils/phone';
 import './parentSignIn.css';
 
 export type SignInStep = 'choose' | 'phone' | 'otp' | 'password' | 'register' | 'children' | 'find';
@@ -135,8 +136,9 @@ export function ParentSignInSheet({
     return () => ac.abort();
   }, [step, testCode]);
 
-  const digits = phone.replace(/\D/g, '').slice(-10);
-  const phoneValid = /^[6-9]\d{9}$/.test(digits);
+  const parsedPhone = parseIndianPhone(phone);
+  const digits = parsedPhone.digits;
+  const phoneValid = parsedPhone.valid;
 
   async function sendOtp(e?: FormEvent) {
     e?.preventDefault();
@@ -445,12 +447,16 @@ export function ParentSignInSheet({
                   <input
                     id="psi-reg-phone"
                     type="tel"
-                    inputMode="numeric"
-                    autoComplete="tel-national"
+                    inputMode="tel"
+                    autoComplete="tel"
                     placeholder="98200 11223"
-                    maxLength={14}
+                    maxLength={20}
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value.replace(/[^\d ]/g, ''))}
+                    onChange={(e) => setPhone(sanitizePhoneInput(e.target.value))}
+                    onBlur={() => {
+                      const parsed = parseIndianPhone(phone);
+                      if (parsed.valid) setPhone(parsed.formatted);
+                    }}
                   />
                 </div>
                 <label className="psi-label" htmlFor="psi-userid">
@@ -519,12 +525,16 @@ export function ParentSignInSheet({
                   <input
                     id="psi-phone"
                     type="tel"
-                    inputMode="numeric"
-                    autoComplete="tel-national"
+                    inputMode="tel"
+                    autoComplete="tel"
                     placeholder="98200 11223"
-                    maxLength={14}
+                    maxLength={20}
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value.replace(/[^\d ]/g, ''))}
+                    onChange={(e) => setPhone(sanitizePhoneInput(e.target.value))}
+                    onBlur={() => {
+                      const parsed = parseIndianPhone(phone);
+                      if (parsed.valid) setPhone(parsed.formatted);
+                    }}
                     autoFocus
                   />
                 </div>

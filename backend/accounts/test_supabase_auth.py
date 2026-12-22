@@ -13,7 +13,7 @@ from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from accounts import supabase_auth
-from accounts.models import User
+from accounts.models import PasswordSetupToken, User
 from accounts.revocation import revoke_sessions
 
 ISSUER = "http://db.test:8100/auth/v1"
@@ -131,6 +131,23 @@ class SupabaseSignInTests(TestCase):
         self.assertEqual(self.login(password=PW).status_code, 401)  # Django refuses first
         res = self.login(password=NEW_PW)
         self.assertEqual(res.status_code, 200)
+        self.assertEqual(self.gotrue.users[str(self.user.id)]["password"], NEW_PW)
+
+    def test_a_setup_link_password_reaches_supabase_and_ends_the_old_sign_in(self):
+        old = self.login().data
+        with mock.patch("accounts.revocation.time.time", return_value=time.time() + 2):
+            _, raw = PasswordSetupToken.issue_for_user(self.user, purpose=PasswordSetupToken.Purpose.RESET)
+            res = self.client.post("/api/auth/password-setup/confirm/", {"token": raw, "password": NEW_PW}, format="json")
+        self.assertEqual(res.status_code, 200)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {old['access']}")
+        self.assertEqual(self.client.get("/api/auth/me/").status_code, 401)
+        self.client.credentials()
+        self.assertEqual(
+            self.client.post("/api/auth/token/refresh/", {"refresh": old["refresh"]}, format="json").status_code, 401)
+        self.assertEqual(self.login(password=PW).status_code, 401)
+        res = self.login(password=NEW_PW)
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(jwt.get_unverified_header(res.data["access"])["alg"], "ES256")
         self.assertEqual(self.gotrue.users[str(self.user.id)]["password"], NEW_PW)
 
     def test_the_supabase_token_works_on_django_endpoints(self):

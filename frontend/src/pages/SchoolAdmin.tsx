@@ -449,6 +449,14 @@ function Students() {
   const { search: locationSearch } = useLocation();
   const [pending, setPending] = useState(locationSearch.includes('pending=1'));
   const [editing, setEditing] = useState<PanelStudent | null>(null);
+  // The list leaves out some card fields, so the form opens with the full record.
+  const openEdit = async (s: PanelStudent) => {
+    try {
+      setEditing(await api<PanelStudent>(`/students/${s.id}/`));
+    } catch {
+      setEditing(s);
+    }
+  };
   const [adding, setAdding] = useState(false);
   const queryClient = useQueryClient();
 
@@ -534,7 +542,7 @@ function Students() {
                         <button className="link-button" disabled={approve.isPending} onClick={() => approve.mutate(s)}>Approve</button>
                       )}
                       <Link className="link-button" to={`/school/students/${s.id}`}>Orders</Link>
-                      <button className="link-button" onClick={() => setEditing(s)}>Edit</button>
+                      <button className="link-button" onClick={() => openEdit(s)}>Edit</button>
                     </td>
                   </tr>
                 ))}

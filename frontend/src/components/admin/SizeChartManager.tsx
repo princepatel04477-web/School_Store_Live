@@ -8,6 +8,7 @@ import {
   type SizeChartValues,
 } from '../../api';
 import { Skeleton } from '../ui/Skeleton';
+import { ConfirmDialog } from '../ui/ConfirmDialog';
 import './sizeChartManager.css';
 
 const LABELS: Record<(typeof SIZE_CHART_COLUMNS)[number], string> = {
@@ -107,17 +108,22 @@ function ChartItem({
   const [copying, setCopying] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const filled = item.rows.filter((r) => r.id).length;
 
   async function removeChart() {
-    if (!window.confirm(`Remove the whole chart for ${item.product_name}?`)) return;
+    setRemoving(true);
     setError('');
     try {
       await sizeCharts.removeChart(scope, item.product_id);
       setMessage('Chart removed.');
+      setConfirmRemove(false);
       onChanged();
     } catch (e) {
       setError(errorText(e));
+    } finally {
+      setRemoving(false);
     }
   }
 
@@ -159,7 +165,7 @@ function ChartItem({
               </button>
             )}
             {item.has_chart && (
-              <button className="link-button danger-link" onClick={() => void removeChart()}>
+              <button type="button" className="link-button danger-link" onClick={() => setConfirmRemove(true)}>
                 Remove chart
               </button>
             )}
@@ -180,6 +186,17 @@ function ChartItem({
           {error && <div className="error">{error}</div>}
         </div>
       )}
+      <ConfirmDialog
+        open={confirmRemove}
+        title="Remove size chart?"
+        message={`Remove the entire size chart for "${item.product_name}"?`}
+        confirmLabel="Remove chart"
+        cancelLabel="Cancel"
+        danger
+        busy={removing}
+        onCancel={() => setConfirmRemove(false)}
+        onConfirm={() => void removeChart()}
+      />
     </div>
   );
 }

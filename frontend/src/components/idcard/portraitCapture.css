@@ -1,0 +1,120 @@
+.pc-wrap {
+  display: grid;
+  gap: 10px;
+}
+
+.pc-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pc-btn-row .tp-btn {
+  gap: 6px;
+}
+
+.pc-hidden-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.pc-preview-img {
+  object-fit: cover;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper-sunk);
+}
+
+.pc-crop-toggle {
+  justify-self: start;
+  min-height: 32px;
+  font-size: 13px;
+}
+
+.pc-crop-panel {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper);
+}
+
+.pc-crop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.pc-crop-head .tp-btn {
+  gap: 4px;
+}
+
+.pc-slider {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.pc-slider input[type='range'] {
+  width: 100%;
+  accent-color: var(--brand);
+}
+
+.pc-crop-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.pc-cam-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(15, 23, 42, 0.72);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+
+.pc-cam-modal {
+  width: min(100%, 440px);
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--paper-raised);
+}
+
+.pc-cam-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.pc-cam-video {
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  max-height: 60vh;
+  object-fit: cover;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: #111827;
+}
+
+.pc-cam-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.pc-cam-actions .tp-btn {
+  gap: 6px;
+}

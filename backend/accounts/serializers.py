@@ -24,7 +24,6 @@ class UserSerializer(serializers.ModelSerializer):
     school_name = serializers.CharField(source="school.name", read_only=True, default=None)
     school_code = serializers.CharField(source="school.code", read_only=True, default=None)
     branch_name = serializers.CharField(source="branch.display_name", read_only=True, default=None)
-    issued_password = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -48,7 +47,6 @@ class UserSerializer(serializers.ModelSerializer):
             "school_code",
             "branch",
             "branch_name",
-            "issued_password",
             "is_active",
             "created_at",
         )
@@ -61,20 +59,8 @@ class UserSerializer(serializers.ModelSerializer):
             "school_name",
             "school_code",
             "branch_name",
-            "issued_password",
             "created_at",
         )
-
-    def get_issued_password(self, obj):
-        request = self.context.get("request")
-        actor = getattr(request, "user", None)
-        if not actor or not getattr(actor, "is_authenticated", False):
-            return None
-        if obj.role != User.Role.TEACHER:
-            return None
-        if actor.role in (User.Role.BOSS, User.Role.ADMIN, User.Role.SCHOOL_ADMIN, User.Role.ID_OFFICE) or getattr(actor, "is_superuser", False):
-            return obj.get_issued_password() or None
-        return None
 
 
 class ManagedUserWriteSerializer(serializers.ModelSerializer):
@@ -170,8 +156,12 @@ class ManagedUserWriteSerializer(serializers.ModelSerializer):
                 )
             target_role = target_role or User.Role.SCHOOL_ADMIN
             attrs["role"] = target_role
+            # Only a country-wide admin (no city) or the Boss: this login sees children of every school.
             if target_role == User.Role.TEACHER and target_all_schools and not actor.city_id:
                 return attrs
+            if target_all_schools:
+                raise PermissionDenied("Only Boss can grant all-schools access.")
+            attrs["all_schools_access"] = False
             if not target_school:
                 raise serializers.ValidationError(
                     {"school": "School is required."}
@@ -192,6 +182,9 @@ class ManagedUserWriteSerializer(serializers.ModelSerializer):
                 raise PermissionDenied(
                     "School Admins can only create Teachers for their own school."
                 )
+            if target_all_schools:
+                raise PermissionDenied("Only Boss can grant all-schools access.")
+            attrs["all_schools_access"] = False
             attrs["role"] = User.Role.TEACHER
             attrs["school_id"] = actor.school_id
             attrs["city_id"] = actor.city_id

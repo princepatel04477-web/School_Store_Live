@@ -6,6 +6,7 @@ import { useAuth } from '../../auth';
 import { useLang, LANGUAGES } from '../../i18n';
 import { User, ShieldCheck, SignOut, ChevronRight, RefreshCw, Bell } from '../../components/ui/icons';
 import { ParentSignInSheet } from '../../components/parent/ParentSignInSheet';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { isBiometricsEnabled, enableBiometrics, clearBiometrics } from '../../native/biometrics';
 import { checkAppVersion, INSTALLED_APP_VERSION, type VersionCheckResult } from '../../native/appVersion';
 import { openExternalUrl } from '../../native/externalLinks';
@@ -98,9 +99,10 @@ export function ProfileTab() {
   });
 
   const students = studentsData?.results || [];
+  const [confirmDeletePhotos, setConfirmDeletePhotos] = useState(false);
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
 
   const handleDeletePhotos = async () => {
-    if (!window.confirm('Delete all stored fitting photos and measurements under your DPDP rights?')) return;
     setPhotoDeleteStatus('working');
     try {
       if (students.length > 0) {
@@ -113,6 +115,8 @@ export function ProfileTab() {
       setPhotoDeleteStatus('done');
     } catch {
       setPhotoDeleteStatus('error');
+    } finally {
+      setConfirmDeletePhotos(false);
     }
   };
 
@@ -254,7 +258,7 @@ export function ProfileTab() {
           type="button"
           className="native-danger-btn"
           disabled={photoDeleteStatus === 'working'}
-          onClick={handleDeletePhotos}
+          onClick={() => setConfirmDeletePhotos(true)}
         >
           {photoDeleteStatus === 'working'
             ? 'Deleting…'
@@ -326,13 +330,7 @@ export function ProfileTab() {
         <button
           type="button"
           className="native-signout-btn"
-          onClick={() => {
-            if (window.confirm('Are you sure you want to sign out?')) {
-              clearBiometrics();
-              signOut();
-              navigate('/');
-            }
-          }}
+          onClick={() => setConfirmSignOut(true)}
         >
           <SignOut width={18} height={18} />
           <span>Sign Out</span>
@@ -343,6 +341,33 @@ export function ProfileTab() {
         open={showSignIn}
         onClose={() => setShowSignIn(false)}
         onDone={() => setShowSignIn(false)}
+      />
+
+      <ConfirmDialog
+        open={confirmDeletePhotos}
+        title="Delete fitting photos?"
+        message="Delete all stored fitting photos and measurements under your DPDP rights?"
+        confirmLabel="Delete photos"
+        cancelLabel="Cancel"
+        danger
+        busy={photoDeleteStatus === 'working'}
+        onCancel={() => setConfirmDeletePhotos(false)}
+        onConfirm={() => void handleDeletePhotos()}
+      />
+
+      <ConfirmDialog
+        open={confirmSignOut}
+        title="Sign out?"
+        message="Are you sure you want to sign out of your account?"
+        confirmLabel="Sign out"
+        cancelLabel="Cancel"
+        onCancel={() => setConfirmSignOut(false)}
+        onConfirm={() => {
+          setConfirmSignOut(false);
+          clearBiometrics();
+          signOut();
+          navigate('/');
+        }}
       />
     </div>
   );

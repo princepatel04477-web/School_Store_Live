@@ -122,3 +122,27 @@ an unknown id, an unusual body or a role it does not know goes back to Django (s
 teacher logins and the office's teacher list stay on Django. The Worker sends these only for Supabase
 tokens and only when KV `sb_idcards` is `on`; a write Supabase did not confirm gets a 503, never a second
 try on Django. Check with `parity_idcards.py` (94 scenarios; run with `USE_LOCMEM_CACHE=1` if no Redis).
+
+## ID card requests: Supabase saves, Django prints and emails
+
+`store_idcards.sql` saves requests and changes their status.
+Django makes the photo copies, print PDFs and emails.
+
+1. `store_pay.idcard_send` inserts the request. It says nothing about printing, so the database default sets
+   `print_status` to `INTAKE`.
+2. Every minute Celery beat runs `schools.intake_id_card_requests` (`backend/schools/id_card_intake.py`): it fixes
+   the photos and the school's active template, then queues the PDF and the emails.
+3. `store_pay.idcard_set_status` follows Django's rules: no printing before the PDF is ready, and cancelled is final.
+
+Requests from before the PDF feature are `LEGACY` and are left alone.
+
+The full release steps are in `docs/release-plan-id-cards.md`: they switch `sb_idcards` off first, so nobody meets
+a half-updated version. Without that switch, use this order: back up the database, run the Django migrations (up to schools 0031), apply
+`store_idcards.sql` straight away, then restart the API, the Celery worker and Celery beat. Without beat no PDF or
+email is made. `store_panel.sql` changed too. Apply both files, in this order:
+
+    psql -v ON_ERROR_STOP=1 -v app_role=store_app -U supabase_admin -d postgres -f store_panel.sql
+    psql -v ON_ERROR_STOP=1 -v app_role=store_app -U supabase_admin -d postgres -f store_idcards.sql
+
+When `backend/schools/id_cards.py` changes, change the SQL the same way and run
+`schools.test_id_card_supabase` on PostgreSQL (`USE_POSTGRES_FOR_TESTS=1`): it compares both.

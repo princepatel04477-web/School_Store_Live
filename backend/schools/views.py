@@ -49,8 +49,11 @@ from .tasks import commit_student_import, validate_student_import
 
 def _clear_student_photo(student) -> None:
     """Delete the ID card photo file and the parent agreement that went with it."""
+    from .id_card_printing import purge_student_portraits
+
     if student.photo:
         student.photo.delete(save=False)
+    purge_student_portraits(student.pk)
     student.photo = ""
     student.photo_consent_by = None
     student.photo_consent_at = None

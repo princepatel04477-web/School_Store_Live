@@ -52,6 +52,7 @@ export function TeacherIdCardPreview({ student }: { student: TeacherStudent }) {
     <details className="tp-card-preview">
       <summary>See the ID card</summary>
       <div className="tp-card-preview-body">
+        <small>Unique ID · {student.card_number || student.id}</small>
         <StudentIdCard
           school={school}
           session={currentSession()}
@@ -62,8 +63,8 @@ export function TeacherIdCardPreview({ student }: { student: TeacherStudent }) {
             grNumber: student.gr_number,
             dateOfBirth: formatDob(student.date_of_birth),
             gender,
-            parentName: student.father_or_guardian_name || undefined,
-            parentPhone: student.roster_phone || undefined,
+            parentName: [student.father_name, student.mother_name].filter(Boolean).join(' / ') || student.father_or_guardian_name || undefined,
+            parentPhone: [student.father_mobile, student.mother_mobile].filter(Boolean).join(' / ') || student.roster_phone || undefined,
             photoUrl: photo,
           }}
         />

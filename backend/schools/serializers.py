@@ -127,7 +127,8 @@ class StudentSerializer(serializers.ModelSerializer):
     def get_fields(self):
         fields = super().get_fields()
         user = getattr(self.context.get("request"), "user", None)
-        if getattr(self.context.get("view"), "action", None) == "list":
+        in_list = isinstance(self.parent, serializers.ListSerializer)
+        if in_list or getattr(self.context.get("view"), "action", None) == "list":
             fields.pop("government_proof_last4", None)
         if getattr(user, "role", None) not in ("TEACHER", "SCHOOL_ADMIN", "BOSS", "ADMIN"):
             for key in ("government_proof_last4", "remark", "father_mobile", "mother_mobile", "father_name", "mother_name"):

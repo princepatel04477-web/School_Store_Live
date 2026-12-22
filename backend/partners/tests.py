@@ -1,5 +1,6 @@
 from datetime import date, timedelta
 from decimal import Decimal
+from django.core.cache import cache
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -25,6 +26,9 @@ from .models import (
 
 
 class SchoolPartnerPortalTests(TestCase):
+    def setUp(self):
+        cache.clear()  # sign-in attempts count across tests
+
     @classmethod
     def setUpTestData(cls):
         cls.city1 = City.objects.create(name="Surat", code="SRT", state="Gujarat")

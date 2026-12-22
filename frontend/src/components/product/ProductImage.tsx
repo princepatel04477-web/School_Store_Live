@@ -47,9 +47,11 @@ export function ProductImage({
 }: ProductImageProps) {
   const imgRef = useRef<HTMLImageElement>(null);
   const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [photoRatio, setPhotoRatio] = useState<number | null>(null);
 
-  const shape = frame ?? (imageUrl ? frameForImage(imageUrl) : null);
+  const showImage = Boolean(imageUrl) && !failed;
+  const shape = frame ?? (showImage ? frameForImage(imageUrl) : null);
   const frameRatio = shape ? FRAME_RATIO[shape] : 4 / 5;
 
   const markLoaded = (img: HTMLImageElement) => {
@@ -60,6 +62,7 @@ export function ProductImage({
   // A new photo starts loading again; one already in the browser cache may finish before React listens.
   useEffect(() => {
     setLoaded(false);
+    setFailed(false);
     setPhotoRatio(null);
     const img = imgRef.current;
     if (img?.complete && img.naturalWidth) markLoaded(img);
@@ -73,7 +76,7 @@ export function ProductImage({
       className={`product-image-container ${className}`.trim()}
       style={{
         aspectRatio: shape === 'portrait' ? '2 / 3' : shape === 'square' ? '1 / 1' : '4 / 5',
-        backgroundColor: imageUrl && !fillsFrame ? CLOSE_UP_BACKGROUND : 'var(--paper-sunk)',
+        backgroundColor: showImage && !fillsFrame ? CLOSE_UP_BACKGROUND : 'var(--paper-sunk)',
         borderRadius: 'var(--radius-md)',
         overflow: 'hidden',
         position: 'relative',
@@ -81,10 +84,10 @@ export function ProductImage({
         alignItems: 'center',
         justifyContent: 'center',
         // A real photo fills the frame; the drawn stand-in keeps a margin.
-        padding: imageUrl ? 0 : '8%',
+        padding: showImage ? 0 : '8%',
       }}
     >
-      {imageUrl ? (
+      {showImage ? (
         <>
           <motion.img
             ref={imgRef}
@@ -96,7 +99,10 @@ export function ProductImage({
             width={imageSize}
             height={imageSize}
             onLoad={(e) => markLoaded(e.currentTarget)}
-            onError={() => setLoaded(true)}
+            onError={() => {
+              setFailed(true);
+              setLoaded(true);
+            }}
             style={{
               width: '100%',
               height: '100%',

@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { matchesListedClass, isShopProductVisible, sectionPhoto } from './shopSections';
-import { api } from '../api';
+import { readCatalogue } from './readCatalogue';
 import type { SeedProduct, SeedSchool } from './seedData';
 
 /**
@@ -128,7 +128,7 @@ function toProduct(product: PublicProduct): StoreProduct {
 export function useStoreSchools() {
   return useQuery({
     queryKey: ['store', 'schools'],
-    queryFn: async () => (await api<PublicSchool[]>('/public/schools/')).map(toSchool),
+    queryFn: async () => (await readCatalogue<PublicSchool[]>('/public/schools/')).map(toSchool),
     staleTime: 10 * 60 * 1000,
   });
 }
@@ -142,7 +142,7 @@ export interface StoreDeliveredSchool {
 export function useStoreDeliveredSchools() {
   return useQuery({
     queryKey: ['store', 'schools', 'delivered'],
-    queryFn: () => api<StoreDeliveredSchool[]>('/public/schools/delivered/'),
+    queryFn: () => readCatalogue<StoreDeliveredSchool[]>('/public/schools/delivered/'),
     staleTime: 10 * 60 * 1000,
   });
 }
@@ -182,7 +182,7 @@ export function useStoreStates(schoolId?: string) {
     queryKey: ['store', 'states', schoolId ?? ''],
     staleTime: 10 * 60 * 1000,
     queryFn: async () =>
-      (await api<{ name: string; city_count: number }[]>(withSchool('/public/states/', schoolId))).map(
+      (await readCatalogue<{ name: string; city_count: number }[]>(withSchool('/public/states/', schoolId))).map(
         (s): StoreState => ({ name: s.name, cityCount: s.city_count })
       ),
   });
@@ -195,7 +195,7 @@ export function useStoreCities(state?: string, schoolId?: string) {
     staleTime: 10 * 60 * 1000,
     queryFn: async () =>
       (
-        await api<{ id: string; name: string; state: string; branch_count: number }[]>(
+        await readCatalogue<{ id: string; name: string; state: string; branch_count: number }[]>(
           withSchool(`/public/cities/?state=${encodeURIComponent(state!)}`, schoolId)
         )
       ).map((c): StoreCity => ({ id: c.id, name: c.name, state: c.state, branchCount: c.branch_count })),
@@ -207,7 +207,7 @@ export function useStoreBranches(cityId?: string, schoolId?: string) {
     queryKey: ['store', 'branches', cityId, schoolId ?? ''],
     enabled: Boolean(cityId),
     staleTime: 10 * 60 * 1000,
-    queryFn: () => api<StoreBranch[]>(withSchool(`/public/cities/${cityId}/branches/`, schoolId)),
+    queryFn: () => readCatalogue<StoreBranch[]>(withSchool(`/public/cities/${cityId}/branches/`, schoolId)),
   });
 }
 
@@ -231,7 +231,7 @@ export function useStoreProducts(
       let path: string | null = `/public/products/?${params}`;
       // The list is paged; a school's class list is small, so a few pages at most.
       for (let pages = 0; path && pages < 20; pages++) {
-        const page: Page<PublicProduct> = await api<Page<PublicProduct>>(path);
+        const page: Page<PublicProduct> = await readCatalogue<Page<PublicProduct>>(path);
         products.push(...page.results);
         path = page.next ? page.next.slice(page.next.indexOf('/public/')) : null;
       }

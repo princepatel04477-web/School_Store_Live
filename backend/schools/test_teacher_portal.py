@@ -68,10 +68,17 @@ class TeacherPortalTests(TestCase):
         )
         self.assertEqual(res.status_code, 201, res.data)
         self.assertEqual(len(res.data["username"]), 6)
-        self.assertEqual(len(res.data["issued_password"]), 6)
+        self.assertNotIn("issued_password", res.data)
+        self.assertTrue(res.data.get("setup_token"))
+        confirm = APIClient().post(
+            "/api/auth/password-setup/confirm/",
+            {"token": res.data["setup_token"], "password": "TeacherPass123!"},
+            format="json",
+        )
+        self.assertEqual(confirm.status_code, 200, confirm.data)
         token = APIClient().post(
             "/api/auth/token/",
-            {"username": res.data["username"], "password": res.data["issued_password"]},
+            {"username": res.data["username"], "password": "TeacherPass123!"},
             format="json",
         )
         self.assertEqual(token.status_code, 200)
@@ -273,8 +280,16 @@ class TeacherPortalPolishTests(TestCase):
             APIClient().post("/api/auth/token/refresh/", {"refresh": old["refresh"]}, format="json").status_code, 401
         )
         time.sleep(1.1)
+        self.assertTrue(res.data.get("reset_token"))
+        confirm = APIClient().post(
+            "/api/auth/password-setup/confirm/",
+            {"token": res.data["reset_token"], "password": "NewTeacherPass123!"},
+            format="json",
+        )
+        self.assertEqual(confirm.status_code, 200, confirm.data)
+        time.sleep(1.1)
         fresh = APIClient().post(
-            "/api/auth/token/", {"username": self.teacher.username, "password": res.data["issued_password"]}, format="json"
+            "/api/auth/token/", {"username": self.teacher.username, "password": "NewTeacherPass123!"}, format="json"
         )
         self.assertEqual(fresh.status_code, 200)
         ok = APIClient()

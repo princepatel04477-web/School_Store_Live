@@ -262,7 +262,6 @@ describe('Uniform Portal Frontend Tests', () => {
     } as any);
 
     const deleteSpy = vi.spyOn(portalApi, 'deleteProduct').mockResolvedValue(undefined as any);
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
 
     renderWithProviders(<UniformCatalogView />);
 
@@ -270,10 +269,100 @@ describe('Uniform Portal Frontend Tests', () => {
     expect(deleteButton).toBeTruthy();
 
     fireEvent.click(deleteButton);
+    const confirmButton = await screen.findByRole('button', { name: /^Confirm delete$/i });
+    fireEvent.click(confirmButton);
 
     await waitFor(() => {
       expect(deleteSpy).toHaveBeenCalledWith('prod-delete-test');
     });
+    expect(await screen.findByText('Deleted "Deletable Blazer".')).toBeTruthy();
+  });
+
+  it('archives referenced items in place as Inactive instead of hiding them', async () => {
+    mockUser.current = { id: 'boss-123', username: 'test_boss', role: 'BOSS' };
+    vi.spyOn(portalApi, 'categories').mockResolvedValue({ results: [], next: null, previous: null } as any);
+    vi.spyOn(portalApi, 'schools').mockResolvedValue({ results: [], next: null, previous: null } as any);
+    const archivedProduct = {
+      id: 'prod-history',
+      name: 'Historical Blazer',
+      selling_price: '650.00',
+      active: true,
+      category: 'cat-1',
+      gender: 'unisex',
+      variants: [{ id: 'v1', size: '32', sku: 'HB-32', active: true }],
+      images: [],
+    };
+    const productsSpy = vi.spyOn(portalApi, 'products').mockResolvedValue({
+      results: [archivedProduct],
+      next: null,
+      previous: null,
+    } as any);
+    vi.spyOn(portalApi, 'deleteProduct').mockResolvedValue({
+      action: 'archived',
+      archived: true,
+      deleted: false,
+      detail: 'Archived "Historical Blazer" instead of deleting it to preserve order history.',
+      product: {
+        ...archivedProduct,
+        active: false,
+        variants: [{ id: 'v1', size: '32', sku: 'HB-32', active: false }],
+      },
+    } as any);
+
+    renderWithProviders(<UniformCatalogView />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Delete$/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Confirm delete$/i }));
+
+    expect(
+      await screen.findByText('Archived "Historical Blazer" instead of deleting it to preserve order history.')
+    ).toBeTruthy();
+    expect(productsSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('deletes from the edit dialog and keeps it open with error on failure for retry', async () => {
+    mockUser.current = { id: 'boss-123', username: 'test_boss', role: 'BOSS' };
+    vi.spyOn(portalApi, 'categories').mockResolvedValue({
+      results: [{ id: 'cat-1', name: 'Uniforms', slug: 'uniforms', display_order: 1, active: true }],
+      next: null,
+      previous: null,
+    } as any);
+    vi.spyOn(portalApi, 'schools').mockResolvedValue({ results: [], next: null, previous: null } as any);
+    vi.spyOn(portalApi, 'products').mockResolvedValue({
+      results: [
+        {
+          id: 'prod-modal-del',
+          name: 'Modal Blazer',
+          selling_price: '499.00',
+          active: true,
+          category: 'cat-1',
+          gender: 'unisex',
+          variants: [],
+          images: [],
+        },
+      ],
+      next: null,
+      previous: null,
+    } as any);
+    const deleteSpy = vi
+      .spyOn(portalApi, 'deleteProduct')
+      .mockRejectedValueOnce(new Error('Temporary network error'))
+      .mockResolvedValueOnce(undefined as any);
+
+    renderWithProviders(<UniformCatalogView />);
+    fireEvent.click((await screen.findAllByRole('button', { name: /^Edit$/i }))[0]);
+    fireEvent.click(await screen.findByRole('button', { name: /Delete Item/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Confirm delete$/i }));
+
+    expect(
+      (await screen.findAllByText('Could not delete "Modal Blazer": Temporary network error')).length
+    ).toBeGreaterThanOrEqual(1);
+    // Edit dialog stays open for retry.
+    expect(screen.getByRole('button', { name: /Delete Item/i })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Delete Item/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Confirm delete$/i }));
+    await waitFor(() => expect(deleteSpy).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Save Changes/i })).toBeNull());
   });
 
   it('creates the sizes typed in the item form, once each, with unique SKUs', async () => {
@@ -393,7 +482,7 @@ describe('Uniform Portal Frontend Tests', () => {
     const updateSpy = vi.spyOn(portalApi, 'updateProduct').mockResolvedValue(product as any);
     const photoSpy = vi.spyOn(portalApi, 'uploadProductPhoto').mockResolvedValue({
       ...product,
-      images: ['https://school-store-live.colorbenz.workers.dev/media/products/prod-photo/a.webp'],
+      images: ['https://school-store.aqualite.workers.dev/media/products/prod-photo/a.webp'],
     } as any);
 
     renderWithProviders(<UniformCatalogView />);
@@ -457,8 +546,8 @@ describe('Uniform Portal Frontend Tests', () => {
     // Like the real server: cursor pages, and a page number in the query is ignored.
     const spy = vi.spyOn(portalApi, 'products').mockImplementation(async (p: any) =>
       p.cursor !== 'cD01MA'
-        ? ({ results: Array.from({ length: 50 }, (_, i) => item(i + 1)), next: 'https://school-store-live.colorbenz.workers.dev/api/products/?cursor=cD01MA&page_size=50', previous: null } as any)
-        : ({ results: [item(51), item(52)], next: null, previous: 'https://school-store-live.colorbenz.workers.dev/api/products/?cursor=cj0x' } as any)
+        ? ({ results: Array.from({ length: 50 }, (_, i) => item(i + 1)), next: 'https://school-store.aqualite.workers.dev/api/products/?cursor=cD01MA&page_size=50', previous: null } as any)
+        : ({ results: [item(51), item(52)], next: null, previous: 'https://school-store.aqualite.workers.dev/api/products/?cursor=cj0x' } as any)
     );
 
     renderWithProviders(<UniformCatalogView />);

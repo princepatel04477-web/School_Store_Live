@@ -1,8 +1,9 @@
-from django.contrib.auth.password_validation import validate_password
-from django.core.exceptions import ValidationError as DjangoValidationError
 import secrets
 from django.conf import settings
+from django.contrib.auth.password_validation import validate_password
 from django.core.cache import cache
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db.models import Q
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
@@ -16,7 +17,7 @@ from common.permissions import RoleScopedPermission
 from common.phone import normalize_in_mobile
 from common.scoping import ScopedQuerysetMixin
 from . import sms
-from .models import User, PasswordSetupToken
+from .models import PasswordSetupToken, User
 from .serializers import (
     CustomTokenObtainPairSerializer,
     ManagedUserWriteSerializer,
@@ -170,7 +171,11 @@ class OTPLoginView(APIView):
         # Only parent profiles sign in here. A staff member's number gets its own
         # parent profile; their staff account keeps its username and password.
         user = (
-            User.objects.filter(phone__endswith=phone, is_active=True, role=User.Role.PARENT)
+            User.objects.filter(
+                Q(phone=phone) | Q(phone=f"+91{phone}") | Q(phone=f"91{phone}"),
+                is_active=True,
+                role=User.Role.PARENT,
+            )
             .order_by("created_at")
             .first()
         )
@@ -216,6 +221,7 @@ class OTPLoginView(APIView):
 
 class ParentRegistrationView(APIView):
     permission_classes = [permissions.AllowAny]
+    throttle_classes = [OTPRateThrottle]
 
     def post(self, request):
         serializer = ParentRegistrationSerializer(data=request.data)
@@ -344,7 +350,7 @@ class UserViewSet(ScopedQuerysetMixin, viewsets.ModelViewSet):
 
     @action(detail=False, methods=["post"], url_path="create-teacher")
     def create_teacher(self, request):
-        """Create a Teacher with an auto-generated 6-digit User ID and 6-digit Password."""
+        """Create a Teacher with an auto-generated 6-digit User ID and a single-use setup token."""
         payload = request.data.copy()
         payload["role"] = User.Role.TEACHER
 
@@ -355,26 +361,43 @@ class UserViewSet(ScopedQuerysetMixin, viewsets.ModelViewSet):
                 if not User.objects.filter(username=candidate).exists():
                     username = candidate
                     break
-        raw_password = (payload.get("password") or "").strip() or self._generate_six_digits()
         payload["username"] = username
-        payload["password"] = raw_password
+        payload["password"] = secrets.token_urlsafe(16)
 
         serializer = ManagedUserWriteSerializer(data=payload, context={"request": request})
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
-        user.set_issued_password(raw_password)
-        user.must_change_password = False
-        user.save(update_fields=["password", "issued_password_token", "must_change_password", "updated_at"])
+        user.set_unusable_password()
+        user.must_change_password = True
+        user.save(update_fields=["password", "must_change_password", "updated_at"])
+
+        token_obj, raw_token = PasswordSetupToken.issue_for_user(
+            user,
+            created_by=request.user,
+            purpose=PasswordSetupToken.Purpose.INVITE,
+            ttl_hours=24,
+        )
+
+        from common.audit import log_audit_event
+        from common.models import AuditLog
+        log_audit_event(
+            action=AuditLog.Action.LOGIN_CREATED,
+            target_type="User",
+            target_id=user.id,
+            request=request,
+            details={"username": user.username, "role": user.role, "invite_id": str(token_obj.id)},
+        )
 
         user = User.objects.select_related("city", "school", "branch").get(pk=user.pk)
-        return Response(
-            UserSerializer(user, context={"request": request}).data,
-            status=status.HTTP_201_CREATED,
-        )
+        data = UserSerializer(user, context={"request": request}).data
+        data["setup_token"] = raw_token
+        data["setup_expires_at"] = token_obj.expires_at.isoformat()
+        data["setup_purpose"] = token_obj.purpose
+        return Response(data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=["post"], url_path="regenerate-password")
     def regenerate_password(self, request, pk=None):
-        """Generate a fresh 6-digit password for a Teacher and keep it viewable for sharing."""
+        """Retire existing credentials, revoke sessions, and issue a single-use reset token."""
         target_user = self.get_object()
         actor = request.user
         if actor.role == User.Role.BOSS or getattr(actor, "is_superuser", False):
@@ -383,26 +406,33 @@ class UserViewSet(ScopedQuerysetMixin, viewsets.ModelViewSet):
             if not actor.city_id or not actor.manages_city(target_user.city_id):
                 raise PermissionDenied("Admins can only issue reset links for teachers in their state.")
         elif actor.role == User.Role.SCHOOL_ADMIN:
-            if target_user.school_id != actor.school_id:
-                raise PermissionDenied("School Admins can only regenerate passwords for teachers in their school.")
+            if not actor.school_id or target_user.school_id != actor.school_id:
+                raise PermissionDenied("School Admins can only issue reset links for teachers in their school.")
         else:
-            raise PermissionDenied("You do not have permission to regenerate teacher passwords.")
+            raise PermissionDenied("You do not have permission to reset teacher credentials.")
 
         if target_user.role != User.Role.TEACHER:
             return Response(
-                {"detail": "6-digit password regeneration is only for Teacher accounts."},
+                {"detail": "Password setup links are only for Teacher accounts."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        new_pin = self._generate_six_digits()
-        target_user.set_issued_password(new_pin)
-        target_user.must_change_password = False
-        target_user.save(update_fields=["password", "issued_password_token", "must_change_password", "updated_at"])
+        target_user.set_unusable_password()
+        target_user.must_change_password = True
+        target_user.save(update_fields=["password", "must_change_password", "updated_at"])
         revoke_sessions(target_user.id)
+
+        token_obj, raw_token = PasswordSetupToken.issue_for_user(
+            target_user,
+            created_by=actor,
+            purpose=PasswordSetupToken.Purpose.RESET,
+            ttl_hours=1,
+        )
         return Response({
             "id": str(target_user.id),
             "username": target_user.username,
-            "issued_password": new_pin,
+            "reset_token": raw_token,
+            "expires_at": token_obj.expires_at.isoformat(),
         })
 
 

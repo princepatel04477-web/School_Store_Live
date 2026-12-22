@@ -796,24 +796,33 @@ class SchoolDeactivationCascadeTests(TestCase):
         shirt.refresh_from_db()
         self.assertFalse(shirt.active)
 
-    def test_permanent_product_delete_removes_inactive_listing_but_preserves_stock_records(self):
+    def test_permanent_product_delete_preserves_stock_records_and_archives(self):
         from inventory.models import StockBalance
 
         retired = self._product(self.school, "CSC-RETIRED", active=False)
         stocked = self._product(self.school, "CSC-STOCKED")
+        stocked_variant = stocked.variants.get()
         balance = StockBalance.objects.create(
-            city=self.school.city, variant=stocked.variants.get(), stock_quantity=2
+            city=self.school.city, variant=stocked_variant, stock_quantity=2
         )
         client = self._client()
 
+        # Unused product is safely removed permanently.
         response = client.delete(f"/api/products/{retired.pk}/?permanent=true")
         self.assertEqual(response.status_code, 204, response.content)
         self.assertFalse(Product.objects.filter(pk=retired.pk).exists())
         self.assertFalse(ProductVariant.objects.filter(product_id=retired.pk).exists())
 
+        # Product referenced by stock records is archived instead, preserving history.
         response = client.delete(f"/api/products/{stocked.pk}/?permanent=true")
-        self.assertEqual(response.status_code, 400, response.content)
-        self.assertIn("preserve its history", response.data["detail"])
-        self.assertTrue(Product.objects.filter(pk=stocked.pk, active=True).exists())
-        balance.refresh_from_db()
-        self.assertEqual(balance.stock_quantity, 2)
+        self.assertEqual(response.status_code, 200, response.content)
+        body = response.json()
+        self.assertEqual(body["action"], "archived")
+        self.assertTrue(body["archived"])
+        self.assertFalse(body["deleted"])
+        self.assertTrue(Product.objects.filter(pk=stocked.pk).exists())
+        stocked.refresh_from_db()
+        stocked_variant.refresh_from_db()
+        self.assertFalse(stocked.active)
+        self.assertFalse(stocked_variant.active)
+        self.assertTrue(StockBalance.objects.filter(pk=balance.pk, stock_quantity=2).exists())

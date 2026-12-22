@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, ReactNode } from 'react';
-import { auth, User, logout, getStoredToken, setStoredTokens } from './api';
+import { ApiError, auth, User, logout, getStoredToken, setStoredTokens, clearStoredTokens } from './api';
+import { purgeSavedData } from './store/persist';
 import { storeState } from './store/storeState';
 
 type C = {
@@ -42,7 +43,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             setUser(u);
             storeState.mergeOnSignIn(u);
           })
-          .catch(() => logout())
+          .catch((err: unknown) => {
+            // Only clear tokens on explicit auth refusal; transient network/503 outages keep the session.
+            if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+              logout();
+            }
+          })
           .finally(() => { if (mounted) setLoading(false); });
       } else {
         setLoading(false);
@@ -74,8 +80,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         },
         signOut: () => { logout(); },
         clearSession: () => {
-          localStorage.removeItem('access');
-          localStorage.removeItem('refresh');
+          void clearStoredTokens();
+          purgeSavedData();
           setUser(null);
         },
       }}

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
+import { api } from '../../api';
 import { StudentForm, type TeacherStudent } from './StudentForm';
 
 const sendForm = vi.fn();
@@ -56,5 +57,23 @@ describe('StudentForm photo removal', () => {
   it('has no Remove photo button when there is no saved photo', () => {
     render(<StudentForm student={{ ...withPhoto, photo_url: null, photo_consent_at: null }} onSaved={vi.fn()} />);
     expect(screen.queryByRole('button', { name: 'Remove photo' })).toBeNull();
+  });
+});
+
+describe('StudentForm card details', () => {
+  afterEach(cleanup);
+
+  it('never blanks card fields the list row left out', async () => {
+    vi.mocked(api).mockResolvedValue(withPhoto);
+    const onSaved = vi.fn();
+    render(<StudentForm student={{ ...withPhoto, remark: 'Old note' }} onSaved={onSaved} />);
+    fireEvent.change(screen.getByDisplayValue('Old note'), { target: { value: '' } });
+    fireEvent.submit(document.querySelector('form')!);
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    const body = JSON.parse(vi.mocked(api).mock.calls[0][1]!.body as string);
+    expect(body.remark).toBe('');
+    for (const key of ['father_name', 'mother_name', 'father_mobile', 'mother_mobile', 'card_number', 'government_proof_last4']) {
+      expect(body).not.toHaveProperty(key);
+    }
   });
 });

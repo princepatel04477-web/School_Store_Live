@@ -46,4 +46,14 @@ describe('ProductImage', () => {
     expect(frameForImage('/products/belt-elastic-standard.webp')).toBe('square');
     expect(frameForImage(undefined)).toBe('square');
   });
+
+  it('falls back to the category illustration when the image fails to load', () => {
+    const { container } = render(
+      <ProductImage id="p4" name="Tie" category="Uniform Accessories" imageUrl="/products/missing.webp" />
+    );
+    const img = container.querySelector('img')!;
+    fireEvent.error(img);
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.querySelector('svg')).not.toBeNull();
+  });
 });

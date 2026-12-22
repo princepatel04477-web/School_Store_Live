@@ -102,3 +102,64 @@ def commit_student_import(self, job_id: str) -> dict:
         raise
 
     return {"job_id": job_id, "status": job.status, **(job.result or {})}
+
+
+@shared_task(name="schools.generate_id_card_pdf")
+def generate_id_card_pdf(request_id: str) -> dict:
+    from .id_card_printing import run_print
+
+    req = run_print(request_id)
+    if not req:
+        return {"request_id": request_id, "status": "MISSING"}
+    return {"request_id": request_id, "print_status": req.print_status, "print_version": req.print_version}
+
+
+@shared_task(name="schools.intake_id_card_requests")
+def intake_id_card_requests() -> dict:
+    """Requests Supabase saved: fix the photos and template, then queue the PDF and emails."""
+    from .id_card_intake import intake_waiting
+
+    return {"picked_up": intake_waiting()}
+
+
+@shared_task(name="schools.recover_id_card_prints")
+def recover_id_card_prints() -> dict:
+    """Pick up PDFs whose worker never started or died. The claim stops double work."""
+    from .id_card_printing import enqueue_print, pending_prints
+
+    ids = list(pending_prints().order_by("created_at").values_list("pk", flat=True)[:50])
+    for pk in ids:
+        enqueue_print(pk)
+    return {"queued": len(ids)}
+
+
+@shared_task(name="schools.purge_id_card_print_files")
+def purge_id_card_print_files() -> dict:
+    """Card photos and PDFs follow the same retention days as other child photos."""
+    from django.conf import settings
+
+    from .id_card_printing import purge_finished_prints
+
+    removed = purge_finished_prints(settings.PHOTO_RETENTION_DAYS)
+    logger.info("purge_id_card_print_files: removed %s files", removed)
+    return {"removed": removed}
+
+
+@shared_task(bind=True, name="schools.send_id_card_notification")
+def send_id_card_notification(self, event_id: str, force: bool = False) -> dict:
+    from .id_card_notifications import send_notification_event
+
+    evt = send_notification_event(event_id, force=force)
+    if not evt:
+        return {"event_id": event_id, "status": "MISSING"}
+    return {"event_id": str(evt.pk), "status": evt.status, "attempts": evt.attempts}
+
+
+@shared_task(name="schools.recover_id_card_notifications")
+def recover_id_card_notifications() -> dict:
+    from .id_card_notifications import due_notifications, send_notification_event
+
+    ids = list(due_notifications().values_list("pk", flat=True)[:50])
+    for pk in ids:
+        send_notification_event(str(pk))
+    return {"processed": len(ids)}

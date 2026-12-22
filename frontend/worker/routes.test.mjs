@@ -155,21 +155,20 @@ for (const [method, path, opts] of [
 
 // Panel reads: dashboard (from/to fallbacks), commission, filters, schools when sb_panel is on.
 const P_ON = { ...ON, sb_panel: 'on' };
-r = await call('GET', `/api/panel/dashboard/?school=${CITY}&from=2026-10-01&date_to=2026-11-01`, { auth: ES, flags: P_ON });
-u = new URL(r.calls[0].url);
-assert.equal(u.pathname, '/rpc/panel_dashboard');
-assert.equal(u.searchParams.get('school'), CITY);
-assert.equal(u.searchParams.get('date_from'), '2026-10-01');
-assert.equal(u.searchParams.get('date_to'), '2026-11-01');
-assert.equal(r.res.headers.get('x-served-by'), 'supabase');
-r = await call('GET', '/api/panel/schools/', { auth: ES, flags: P_ON });
-assert.equal(new URL(r.calls[0].url).pathname, '/rpc/panel_schools');
+// Dashboard, commission, schools and city sales go to Django: it knows state limits and who may see commission.
+for (const path of [
+  `/api/panel/dashboard/?school=${CITY}&from=2026-10-01&date_to=2026-11-01`,
+  '/api/panel/schools/',
+  '/api/panel/commission/?date_from=2026-11-01&date_to=2026-11-02',
+  `/api/panel/city-daily-sales/?city=${CITY}&date=2026-11-02`,
+]) {
+  r = await call('GET', path, { auth: ES, flags: P_ON });
+  assert.ok(r.calls.every((c) => !c.url.startsWith(SB)) && r.calls.some((c) => c.url.startsWith(DJ)), `should reach Django: ${path}`);
+}
 r = await call('GET', '/api/panel/filters/', { auth: ES, flags: P_ON });
 u = new URL(r.calls[0].url);
 assert.equal(u.pathname, '/rpc/panel_filters');
 assert.equal(u.searchParams.get('school'), '');
-r = await call('GET', '/api/panel/commission/?date_from=2026-11-01&date_to=2026-11-02', { auth: ES, flags: P_ON });
-assert.equal(new URL(r.calls[0].url).pathname, '/rpc/panel_commission');
 for (const path of [
   '/api/panel/dashboard/?school=ABCDEF01-2222-4333-8444-555555555555',
   '/api/panel/dashboard/?date_from=2026-11-01&date_from=2026-11-02',
@@ -186,11 +185,6 @@ for (const [path, opts] of [['/api/panel/dashboard/', { auth: HS, flags: P_ON }]
   assert.ok(r.calls.every((c) => !c.url.startsWith(SB)) && r.calls.some((c) => c.url.startsWith(DJ)));
 }
 
-r = await call('GET', `/api/panel/city-daily-sales/?city=${CITY}&date=2026-11-02`, { auth: ES, flags: P_ON });
-u = new URL(r.calls[0].url);
-assert.equal(u.pathname, '/rpc/panel_city_daily_sales');
-assert.equal(u.searchParams.get('city'), CITY);
-assert.equal(u.searchParams.get('date'), '2026-11-02');
 r = await call('GET', '/api/panel/teacher-summary/', { auth: ES, flags: P_ON });
 assert.equal(new URL(r.calls[0].url).pathname, '/rpc/panel_teacher_summary');
 r = await call('GET', '/api/panel/city-daily-sales/?date=2/11/2026', { auth: ES, flags: P_ON });
@@ -560,6 +554,12 @@ globalThis.fetch = async (url, init = {}) => {
     ['GET', '/api/id-card-requests/?ordering=x', { auth: ES, flags: ID_ON }],
     ['GET', `/api/id-card-requests/${REQ}/?x=1`, { auth: ES, flags: ID_ON }],
     ['GET', '/api/id-office/teachers/', { auth: ES, flags: ID_ON }],
+    ['POST', `/api/id-office/teachers/${REQ}/setup-link/`, { auth: ES, flags: ID_ON }],
+    ['GET', `/api/id-card-requests/?school=${CITY}&kind=teacher`, { auth: ES, flags: ID_ON }],
+    ['POST', '/api/id-card-requests/teacher/', { auth: ES, flags: ID_ON, body: '{}' }],
+    ['GET', `/api/id-card-requests/${REQ}/portrait/`, { auth: ES, flags: ID_ON }],
+    ['GET', `/api/id-card-requests/${REQ}/pdf/?version=1`, { auth: ES, flags: ID_ON }],
+    ['POST', `/api/id-card-requests/${REQ}/generate-pdf/`, { auth: ES, flags: ID_ON, body: '{}' }],
     ['POST', '/api/id-card-requests/', { auth: ES, flags: ID_ON, body: '{bad' }],
     ['POST', '/api/id-card-requests/', { auth: ES, flags: ID_ON, body: '[1]' }],
     ['PATCH', `/api/id-card-requests/${REQ}/`, { auth: ES, flags: ID_ON, body: '{}' }],

@@ -1,4 +1,6 @@
+import secrets
 import uuid
+from datetime import timedelta
 from django.conf import settings
 from django.db import models
 from django.utils import timezone
@@ -582,4 +584,61 @@ class DeviceToken(UUIDModel):
 
     def __str__(self) -> str:
         return f"{self.user} ({self.platform}): {self.token[:12]}..."
+
+
+class WhatsAppOrderReference(UUIDModel):
+    """
+    Short-lived opaque reference for guest WhatsApp orders so PII (student name,
+    parent phone, home address) is never placed in wa.me URL query parameters.
+    Authorized staff resolve the reference through an authenticated API call.
+    """
+
+    reference_code = models.CharField(max_length=24, unique=True, db_index=True)
+    school = models.ForeignKey(
+        "schools.School",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="whatsapp_references",
+    )
+    payload = models.JSONField(default=dict)
+    expires_at = models.DateTimeField(db_index=True)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    resolved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="resolved_whatsapp_references",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["school", "expires_at"], name="idx_wa_ref_school_exp"),
+        ]
+
+    @classmethod
+    def create_reference(cls, *, school=None, payload: dict, ttl_hours: int = 24) -> "WhatsAppOrderReference":
+        alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        for _ in range(10):
+            code = "WA-" + "".join(secrets.choice(alphabet) for _ in range(8))
+            if not cls.objects.filter(reference_code=code).exists():
+                return cls.objects.create(
+                    reference_code=code,
+                    school=school,
+                    payload=payload,
+                    expires_at=timezone.now() + timedelta(hours=ttl_hours),
+                )
+        raise RuntimeError("Could not allocate unique WhatsApp order reference.")
+
+    @classmethod
+    def purge_expired(cls) -> int:
+        deleted, _ = cls.objects.filter(expires_at__lte=timezone.now()).delete()
+        return deleted
+
+    def __str__(self) -> str:
+        return f"{self.reference_code} (expires {self.expires_at.isoformat()})"
 

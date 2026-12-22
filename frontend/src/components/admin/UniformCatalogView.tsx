@@ -1,6 +1,6 @@
-import { useState, useMemo, type FormEvent, type ChangeEvent } from 'react';
+import { useEffect, useState, useMemo, type FormEvent, type ChangeEvent } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { portalApi, allPages, type PortalProduct, type PortalVariant, type CitySchool } from '../../api';
+import { portalApi, allPages, type Page, type PortalProduct, type PortalVariant, type CitySchool } from '../../api';
 import { Search, Plus, X, Camera, RefreshCw } from '../ui/icons';
 import { compressImage } from '../../utils/imageCompression';
 
@@ -93,6 +93,7 @@ export function UniformCatalogView() {
   const [categoryFilter, setCategoryFilter] = useState('');
   const [genderFilter, setGenderFilter] = useState('');
   const [classFilter, setClassFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
 
   // Modals
   const [itemModalOpen, setItemModalOpen] = useState(false);
@@ -128,6 +129,44 @@ export function UniformCatalogView() {
   const [newSizeName, setNewSizeName] = useState('');
   const [sizeError, setSizeError] = useState('');
 
+  // Smooth inline feedback & per-row pending tracking (no blocking alert/confirm popups)
+  const [notice, setNotice] = useState<{
+    kind: 'success' | 'error';
+    message: string;
+    deactivateTarget?: { id: string; name: string };
+  } | null>(null);
+  const [confirmDeleteProduct, setConfirmDeleteProduct] = useState<{ id: string; where: 'row' | 'modal' } | null>(null);
+  const confirmDeleteProductId = confirmDeleteProduct?.id ?? null;
+  const setConfirmDeleteProductId = (id: string | null, where: 'row' | 'modal' = 'row') =>
+    setConfirmDeleteProduct(id ? { id, where } : null);
+  const [confirmDeleteVariantId, setConfirmDeleteVariantId] = useState<string | null>(null);
+  const [pendingProductIds, setPendingProductIds] = useState<Set<string>>(() => new Set());
+  const [pendingVariantIds, setPendingVariantIds] = useState<Set<string>>(() => new Set());
+
+  useEffect(() => {
+    if (!notice || notice.kind !== 'success') return;
+    const t = window.setTimeout(() => setNotice(null), 3500);
+    return () => window.clearTimeout(t);
+  }, [notice]);
+
+  const setProductPending = (id: string, busy: boolean) => {
+    setPendingProductIds((prev) => {
+      const next = new Set(prev);
+      if (busy) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  };
+
+  const setVariantPending = (id: string, busy: boolean) => {
+    setPendingVariantIds((prev) => {
+      const next = new Set(prev);
+      if (busy) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  };
+
   // Queries
   const { data: categoriesData } = useQuery({
     queryKey: ['portal-categories'],
@@ -156,7 +195,14 @@ export function UniformCatalogView() {
     // The server sends the list a page at a time; follow its next links to show every item.
     queryFn: () => allPages(portalApi.products, queryParams),
   });
-  const products = productsData?.results ?? [];
+  const allProducts = productsData?.results ?? [];
+  const activeCount = useMemo(() => allProducts.filter((p) => p.active).length, [allProducts]);
+  const inactiveCount = allProducts.length - activeCount;
+  const products = useMemo(() => {
+    if (statusFilter === 'active') return allProducts.filter((p) => p.active);
+    if (statusFilter === 'inactive') return allProducts.filter((p) => !p.active);
+    return allProducts;
+  }, [allProducts, statusFilter]);
 
   const openCreateModal = () => {
     setEditingProduct(null);
@@ -177,6 +223,7 @@ export function UniformCatalogView() {
     setPhotoError('');
     setFormError('');
     setFormSuccess('');
+    setConfirmDeleteProductId(null);
     setItemModalOpen(true);
   };
 
@@ -199,6 +246,7 @@ export function UniformCatalogView() {
     setPhotoError('');
     setFormError('');
     setFormSuccess('');
+    setConfirmDeleteProductId(null);
     setItemModalOpen(true);
   };
 
@@ -206,6 +254,7 @@ export function UniformCatalogView() {
     setManagingSizesProduct(p);
     setNewSizeName('');
     setSizeError('');
+    setConfirmDeleteVariantId(null);
     setSizesModalOpen(true);
   };
 
@@ -351,60 +400,239 @@ export function UniformCatalogView() {
     mutationFn: async ({ variantId, active }: { variantId: string; active: boolean }) => {
       return portalApi.updateVariant(variantId, { active });
     },
+    onMutate: async ({ variantId, active }) => {
+      setSizeError('');
+      setVariantPending(variantId, true);
+      await queryClient.cancelQueries({ queryKey: ['portal-products'] });
+      const prevProducts = queryClient.getQueriesData<Page<PortalProduct>>({ queryKey: ['portal-products'] });
+      const prevModal = managingSizesProduct;
+
+      setManagingSizesProduct((curr) =>
+        curr
+          ? {
+              ...curr,
+              variants: (curr.variants || []).map((v) =>
+                v.id === variantId ? { ...v, active } : v
+              ),
+            }
+          : curr
+      );
+      queryClient.setQueriesData<Page<PortalProduct>>({ queryKey: ['portal-products'] }, (old) => {
+        if (!old) return old;
+        return {
+          ...old,
+          results: old.results.map((prod) => ({
+            ...prod,
+            variants: (prod.variants || []).map((v) =>
+              v.id === variantId ? { ...v, active } : v
+            ),
+          })),
+        };
+      });
+      return { prevProducts, prevModal };
+    },
     onSuccess: (updatedVar) => {
-      if (managingSizesProduct) {
-        setManagingSizesProduct({
-          ...managingSizesProduct,
-          variants: (managingSizesProduct.variants || []).map((v) =>
-            v.id === updatedVar.id ? updatedVar : v
-          ),
-        });
-      }
-      queryClient.invalidateQueries({ queryKey: ['portal-products'] });
+      setManagingSizesProduct((curr) =>
+        curr
+          ? {
+              ...curr,
+              variants: (curr.variants || []).map((v) =>
+                v.id === updatedVar.id ? updatedVar : v
+              ),
+            }
+          : curr
+      );
       queryClient.invalidateQueries({ queryKey: ['portal-products-stock'] });
+    },
+    onError: (err: any, _vars, ctx) => {
+      if (ctx?.prevProducts) {
+        ctx.prevProducts.forEach(([key, val]) => queryClient.setQueryData(key, val));
+      }
+      if (ctx?.prevModal) setManagingSizesProduct(ctx.prevModal);
+      setSizeError(err instanceof Error ? err.message : 'Failed to update size status.');
+    },
+    onSettled: (_data, _err, vars) => {
+      setVariantPending(vars.variantId, false);
     },
   });
 
   const deleteProductMutation = useMutation({
-    mutationFn: (productId: string) => portalApi.deleteProduct(productId),
-    onSuccess: () => {
+    mutationFn: ({ productId }: { productId: string; name: string; wasActive: boolean }) =>
+      portalApi.deleteProduct(productId),
+    onMutate: async ({ productId }) => {
+      setNotice(null);
+      setFormError('');
+      setConfirmDeleteProductId(null);
+      setProductPending(productId, true);
+      await queryClient.cancelQueries({ queryKey: ['portal-products'] });
+      const prevProducts = queryClient.getQueriesData<Page<PortalProduct>>({ queryKey: ['portal-products'] });
+      return { prevProducts };
+    },
+    onSuccess: (result, vars) => {
+      if (result && (result.archived || result.action === 'archived')) {
+        queryClient.setQueriesData<Page<PortalProduct>>({ queryKey: ['portal-products'] }, (old) => {
+          if (!old) return old;
+          return {
+            ...old,
+            results: old.results.map((prod) =>
+              prod.id === vars.productId
+                ? {
+                    ...prod,
+                    ...(result.product ?? {}),
+                    active: false,
+                    variants: (result.product?.variants ?? prod.variants ?? []).map((v) => ({
+                      ...v,
+                      active: false,
+                    })),
+                  }
+                : prod
+            ),
+          };
+        });
+        setNotice({
+          kind: 'success',
+          message:
+            result.detail ||
+            `Archived "${vars.name}" instead of deleting it to preserve order or inventory history.`,
+        });
+      } else {
+        queryClient.setQueriesData<Page<PortalProduct>>({ queryKey: ['portal-products'] }, (old) => {
+          if (!old) return old;
+          return {
+            ...old,
+            results: old.results.filter((prod) => prod.id !== vars.productId),
+          };
+        });
+        setNotice({ kind: 'success', message: `Deleted "${vars.name}".` });
+      }
       queryClient.invalidateQueries({ queryKey: ['portal-products'] });
       queryClient.invalidateQueries({ queryKey: ['portal-products-stock'] });
       queryClient.invalidateQueries({ queryKey: ['portal-stock-balances'] });
       queryClient.invalidateQueries({ queryKey: ['store', 'products'] });
+      queryClient.invalidateQueries({ queryKey: ['catalog'] });
     },
-    onError: (err: any) => {
-      alert(err instanceof Error ? err.message : 'Failed to delete uniform item.');
+    onError: (err: any, vars, ctx) => {
+      if (ctx?.prevProducts) {
+        ctx.prevProducts.forEach(([key, val]) => queryClient.setQueryData(key, val));
+      }
+      const rawMessage = err instanceof Error ? err.message : 'Failed to delete uniform item.';
+      const isProtectedHistory = /order or inventory records|preserve its history/i.test(rawMessage);
+      const message =
+        isProtectedHistory && !vars.wasActive
+          ? `"${vars.name}" is already deactivated and hidden from parents. It stays in Inactive because past orders or stock records reference it.`
+          : `Could not delete "${vars.name}": ${rawMessage}`;
+      setNotice({
+        kind: 'error',
+        message,
+        deactivateTarget: vars.wasActive ? { id: vars.productId, name: vars.name } : undefined,
+      });
+      if (itemModalOpen) {
+        setFormError(message);
+      }
+    },
+    onSettled: (_data, _err, vars) => {
+      setProductPending(vars.productId, false);
     },
   });
 
   const productActivityMutation = useMutation({
-    mutationFn: ({ productId, active }: { productId: string; active: boolean }) =>
+    mutationFn: ({ productId, active }: { productId: string; active: boolean; name: string }) =>
       portalApi.updateProduct(productId, { active }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['portal-products'] });
+    onMutate: async ({ productId, active }) => {
+      setNotice(null);
+      setConfirmDeleteProductId(null);
+      setProductPending(productId, true);
+      await queryClient.cancelQueries({ queryKey: ['portal-products'] });
+      const prevProducts = queryClient.getQueriesData<Page<PortalProduct>>({ queryKey: ['portal-products'] });
+
+      queryClient.setQueriesData<Page<PortalProduct>>({ queryKey: ['portal-products'] }, (old) => {
+        if (!old) return old;
+        return {
+          ...old,
+          results: old.results.map((prod) =>
+            prod.id === productId ? { ...prod, active } : prod
+          ),
+        };
+      });
+      return { prevProducts };
+    },
+    onSuccess: (updated, vars) => {
+      queryClient.setQueriesData<Page<PortalProduct>>({ queryKey: ['portal-products'] }, (old) => {
+        if (!old) return old;
+        return {
+          ...old,
+          results: old.results.map((prod) =>
+            prod.id === updated.id ? { ...prod, ...updated } : prod
+          ),
+        };
+      });
+      setNotice({
+        kind: 'success',
+        message: vars.active
+          ? `"${vars.name}" is now active in the catalogue.`
+          : `"${vars.name}" has been deactivated.`,
+      });
       queryClient.invalidateQueries({ queryKey: ['portal-products-stock'] });
       queryClient.invalidateQueries({ queryKey: ['store', 'products'] });
     },
-    onError: (err: any) => {
-      alert(err instanceof Error ? err.message : 'Failed to update listing status.');
+    onError: (err: any, vars, ctx) => {
+      if (ctx?.prevProducts) {
+        ctx.prevProducts.forEach(([key, val]) => queryClient.setQueryData(key, val));
+      }
+      const message = err instanceof Error ? err.message : 'Failed to update listing status.';
+      setNotice({
+        kind: 'error',
+        message: `Could not update "${vars.name}": ${message}`,
+      });
+    },
+    onSettled: (_data, _err, vars) => {
+      setProductPending(vars.productId, false);
     },
   });
 
   const deleteVariantMutation = useMutation({
     mutationFn: (variantId: string) => portalApi.deleteVariant(variantId),
-    onSuccess: (_, variantId) => {
-      if (managingSizesProduct) {
-        setManagingSizesProduct({
-          ...managingSizesProduct,
-          variants: (managingSizesProduct.variants || []).filter((v) => v.id !== variantId),
-        });
-      }
-      queryClient.invalidateQueries({ queryKey: ['portal-products'] });
-      queryClient.invalidateQueries({ queryKey: ['portal-stock-balances'] });
+    onMutate: async (variantId) => {
+      setSizeError('');
+      setConfirmDeleteVariantId(null);
+      setVariantPending(variantId, true);
+      await queryClient.cancelQueries({ queryKey: ['portal-products'] });
+      const prevProducts = queryClient.getQueriesData<Page<PortalProduct>>({ queryKey: ['portal-products'] });
+      const prevModal = managingSizesProduct;
+
+      setManagingSizesProduct((curr) =>
+        curr
+          ? {
+              ...curr,
+              variants: (curr.variants || []).filter((v) => v.id !== variantId),
+            }
+          : curr
+      );
+      queryClient.setQueriesData<Page<PortalProduct>>({ queryKey: ['portal-products'] }, (old) => {
+        if (!old) return old;
+        return {
+          ...old,
+          results: old.results.map((prod) => ({
+            ...prod,
+            variants: (prod.variants || []).filter((v) => v.id !== variantId),
+          })),
+        };
+      });
+      return { prevProducts, prevModal };
     },
-    onError: (err: any) => {
-      alert(err instanceof Error ? err.message : 'Failed to delete variant.');
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['portal-stock-balances'] });
+      queryClient.invalidateQueries({ queryKey: ['portal-products-stock'] });
+    },
+    onError: (err: any, _variantId, ctx) => {
+      if (ctx?.prevProducts) {
+        ctx.prevProducts.forEach(([key, val]) => queryClient.setQueryData(key, val));
+      }
+      if (ctx?.prevModal) setManagingSizesProduct(ctx.prevModal);
+      setSizeError(err instanceof Error ? err.message : 'Failed to delete variant.');
+    },
+    onSettled: (_data, _err, variantId) => {
+      setVariantPending(variantId, false);
     },
   });
 
@@ -424,6 +652,48 @@ export function UniformCatalogView() {
       </div>
 
       <div className="portal-card">
+        {notice && (
+          <div
+            role={notice.kind === 'error' ? 'alert' : 'status'}
+            className={notice.kind === 'error' ? 'portal-alert-error' : 'portal-alert-success'}
+            style={{
+              marginBottom: '12px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '12px',
+              flexWrap: 'wrap',
+            }}
+          >
+            <span>{notice.message}</span>
+            <div style={{ display: 'inline-flex', gap: '8px', alignItems: 'center' }}>
+              {notice.deactivateTarget && (
+                <button
+                  type="button"
+                  className="portal-btn portal-btn-secondary portal-btn-sm"
+                  onClick={() => {
+                    const target = notice.deactivateTarget!;
+                    productActivityMutation.mutate({
+                      productId: target.id,
+                      active: false,
+                      name: target.name,
+                    });
+                  }}
+                >
+                  Deactivate instead
+                </button>
+              )}
+              <button
+                type="button"
+                className="portal-link-btn"
+                onClick={() => setNotice(null)}
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Filters */}
         <div className="portal-filters-row">
           <div className="portal-search-box">
@@ -485,6 +755,17 @@ export function UniformCatalogView() {
                 Class {c}
               </option>
             ))}
+          </select>
+
+          <select
+            className="portal-select"
+            aria-label="Filter by status"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as 'all' | 'active' | 'inactive')}
+          >
+            <option value="all">All Status ({allProducts.length})</option>
+            <option value="active">Active ({activeCount})</option>
+            <option value="inactive">Inactive ({inactiveCount})</option>
           </select>
         </div>
 
@@ -645,36 +926,74 @@ export function UniformCatalogView() {
                         )}
                       </td>
                       <td style={{ textAlign: 'right' }}>
-                        <div style={{ display: 'inline-flex', gap: '6px', alignItems: 'center', justifyContent: 'flex-end' }}>
-                          <button
-                            type="button"
-                            className="portal-btn portal-btn-secondary portal-btn-sm"
-                            onClick={() => openEditModal(p)}
-                          >
-                            Edit
-                          </button>
-                          <button
-                            type="button"
-                            className="portal-btn portal-btn-secondary portal-btn-sm"
-                            onClick={() => productActivityMutation.mutate({ productId: p.id, active: !p.active })}
-                            disabled={productActivityMutation.isPending || deleteProductMutation.isPending}
-                          >
-                            {p.active ? 'Deactivate' : 'Reactivate'}
-                          </button>
-                          <button
-                            type="button"
-                            className="portal-btn portal-btn-danger portal-btn-sm"
-                            onClick={() => {
-                              if (window.confirm(`Permanently delete "${p.name}" and its sizes?`)) {
-                                deleteProductMutation.mutate(p.id);
-                              }
-                            }}
-                            disabled={deleteProductMutation.isPending || productActivityMutation.isPending}
-                            title="Delete uniform item"
-                          >
-                            Delete
-                          </button>
-                        </div>
+                        {(() => {
+                          const rowBusy = pendingProductIds.has(p.id);
+                          const confirmingDelete = confirmDeleteProduct?.id === p.id && confirmDeleteProduct?.where === 'row';
+                          return (
+                            <div style={{ display: 'inline-flex', gap: '6px', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
+                              {confirmingDelete ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="portal-btn portal-btn-danger portal-btn-sm"
+                                    disabled={rowBusy}
+                                    onClick={() =>
+                                      deleteProductMutation.mutate({
+                                        productId: p.id,
+                                        name: p.name,
+                                        wasActive: p.active,
+                                      })
+                                    }
+                                  >
+                                    {rowBusy ? 'Deleting...' : 'Confirm delete'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="portal-btn portal-btn-secondary portal-btn-sm"
+                                    disabled={rowBusy}
+                                    onClick={() => setConfirmDeleteProductId(null)}
+                                  >
+                                    Cancel
+                                  </button>
+                                </>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="portal-btn portal-btn-secondary portal-btn-sm"
+                                    disabled={rowBusy}
+                                    onClick={() => openEditModal(p)}
+                                  >
+                                    Edit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="portal-btn portal-btn-secondary portal-btn-sm"
+                                    disabled={rowBusy}
+                                    onClick={() =>
+                                      productActivityMutation.mutate({
+                                        productId: p.id,
+                                        active: !p.active,
+                                        name: p.name,
+                                      })
+                                    }
+                                  >
+                                    {rowBusy ? 'Saving...' : p.active ? 'Deactivate' : 'Reactivate'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="portal-btn portal-btn-danger portal-btn-sm"
+                                    disabled={rowBusy}
+                                    onClick={() => setConfirmDeleteProductId(p.id)}
+                                    title="Delete uniform item"
+                                  >
+                                    Delete
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </td>
                     </tr>
                   );
@@ -696,7 +1015,10 @@ export function UniformCatalogView() {
               <button
                 type="button"
                 className="portal-btn portal-btn-secondary portal-btn-sm"
-                onClick={() => setItemModalOpen(false)}
+                onClick={() => {
+                  setConfirmDeleteProductId(null);
+                  setItemModalOpen(false);
+                }}
                 aria-label="Close"
               >
                 <X width={16} height={16} />
@@ -959,27 +1281,54 @@ export function UniformCatalogView() {
 
               <div className="portal-modal-footer" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 {editingProduct ? (
-                  <button
-                    type="button"
-                    className="portal-btn portal-btn-danger"
-                    onClick={() => {
-                      if (window.confirm(`Permanently delete "${editingProduct.name}" and its sizes?`)) {
-                        deleteProductMutation.mutate(editingProduct.id, {
-                          onSuccess: () => setItemModalOpen(false),
-                        });
-                      }
-                    }}
-                    disabled={deleteProductMutation.isPending}
-                  >
-                    {deleteProductMutation.isPending ? 'Deleting...' : 'Delete Item'}
-                  </button>
+                  confirmDeleteProduct?.id === editingProduct.id && confirmDeleteProduct?.where === 'modal' ? (
+                    <div style={{ display: 'inline-flex', gap: '8px', alignItems: 'center' }}>
+                      <button
+                        type="button"
+                        className="portal-btn portal-btn-danger"
+                        onClick={() => {
+                          deleteProductMutation.mutate(
+                            {
+                              productId: editingProduct.id,
+                              name: editingProduct.name,
+                              wasActive: editingProduct.active,
+                            },
+                            { onSuccess: () => setItemModalOpen(false) },
+                          );
+                        }}
+                        disabled={pendingProductIds.has(editingProduct.id)}
+                      >
+                        {pendingProductIds.has(editingProduct.id) ? 'Deleting...' : 'Confirm delete'}
+                      </button>
+                      <button
+                        type="button"
+                        className="portal-btn portal-btn-secondary"
+                        onClick={() => setConfirmDeleteProductId(null)}
+                        disabled={pendingProductIds.has(editingProduct.id)}
+                      >
+                        Keep item
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="portal-btn portal-btn-danger"
+                      onClick={() => setConfirmDeleteProductId(editingProduct.id, 'modal')}
+                      disabled={pendingProductIds.has(editingProduct.id)}
+                    >
+                      Delete Item
+                    </button>
+                  )
                 ) : <div />}
 
                 <div style={{ display: 'flex', gap: '8px' }}>
                   <button
                     type="button"
                     className="portal-btn portal-btn-secondary"
-                    onClick={() => setItemModalOpen(false)}
+                    onClick={() => {
+                      setConfirmDeleteProductId(null);
+                      setItemModalOpen(false);
+                    }}
                   >
                     Cancel
                   </button>
@@ -1097,32 +1446,59 @@ export function UniformCatalogView() {
                               )}
                             </td>
                             <td style={{ textAlign: 'right' }}>
-                              <div style={{ display: 'inline-flex', gap: '6px', alignItems: 'center', justifyContent: 'flex-end' }}>
-                                <button
-                                  type="button"
-                                  className="portal-btn portal-btn-secondary portal-btn-sm"
-                                  onClick={() =>
-                                    toggleVariantMutation.mutate({
-                                      variantId: v.id,
-                                      active: !v.active,
-                                    })
-                                  }
-                                >
-                                  {v.active ? 'Disable' : 'Enable'}
-                                </button>
-                                <button
-                                  type="button"
-                                  className="portal-btn portal-btn-danger portal-btn-sm"
-                                  onClick={() => {
-                                    if (window.confirm(`Delete size variant "${v.size}"?`)) {
-                                      deleteVariantMutation.mutate(v.id);
-                                    }
-                                  }}
-                                  title="Delete size variant"
-                                >
-                                  Delete
-                                </button>
-                              </div>
+                              {(() => {
+                                const variantBusy = pendingVariantIds.has(v.id);
+                                const confirmingVariant = confirmDeleteVariantId === v.id;
+                                return (
+                                  <div style={{ display: 'inline-flex', gap: '6px', alignItems: 'center', justifyContent: 'flex-end' }}>
+                                    {confirmingVariant ? (
+                                      <>
+                                        <button
+                                          type="button"
+                                          className="portal-btn portal-btn-danger portal-btn-sm"
+                                          disabled={variantBusy}
+                                          onClick={() => deleteVariantMutation.mutate(v.id)}
+                                        >
+                                          {variantBusy ? 'Deleting...' : 'Confirm'}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="portal-btn portal-btn-secondary portal-btn-sm"
+                                          disabled={variantBusy}
+                                          onClick={() => setConfirmDeleteVariantId(null)}
+                                        >
+                                          Cancel
+                                        </button>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <button
+                                          type="button"
+                                          className="portal-btn portal-btn-secondary portal-btn-sm"
+                                          disabled={variantBusy}
+                                          onClick={() =>
+                                            toggleVariantMutation.mutate({
+                                              variantId: v.id,
+                                              active: !v.active,
+                                            })
+                                          }
+                                        >
+                                          {variantBusy ? 'Saving...' : v.active ? 'Disable' : 'Enable'}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="portal-btn portal-btn-danger portal-btn-sm"
+                                          disabled={variantBusy}
+                                          onClick={() => setConfirmDeleteVariantId(v.id)}
+                                          title="Delete size variant"
+                                        >
+                                          Delete
+                                        </button>
+                                      </>
+                                    )}
+                                  </div>
+                                );
+                              })()}
                             </td>
                           </tr>
                         ))}

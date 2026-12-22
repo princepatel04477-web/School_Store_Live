@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { portalApi, allPages, type StockBalance, type PortalVariant, type PortalProduct } from '../../api';
 import { useAuth } from '../../auth';
 import { Search, X, Package, ChevronDown, ChevronUp } from '../ui/icons';
+import { ConfirmDialog } from '../ui/ConfirmDialog';
 
 interface VariantStockItem {
   variantId: string;
@@ -46,6 +47,7 @@ export function CityAvailabilityView() {
 
   // Expand / collapse tracking for product rows
   const [expandedProductIds, setExpandedProductIds] = useState<Set<string>>(new Set());
+  const [confirmOutOfStockGroup, setConfirmOutOfStockGroup] = useState<ProductStockGroup | null>(null);
 
   // Restock / Adjust Modal State
   const [modalOpen, setModalOpen] = useState(false);
@@ -640,15 +642,7 @@ export function CityAvailabilityView() {
                               <button
                                 type="button"
                                 className="portal-btn portal-btn-danger portal-btn-sm"
-                                onClick={() => {
-                                  if (
-                                    window.confirm(
-                                      `Are you sure you want to mark all sizes of "${group.productName}" out of stock in ${inventoryLocation}?`
-                                    )
-                                  ) {
-                                    markProductOutOfStock.mutate(group);
-                                  }
-                                }}
+                                onClick={() => setConfirmOutOfStockGroup(group)}
                                 disabled={markProductOutOfStock.isPending}
                                 title="Zero out all sizes for this product in the selected inventory"
                               >
@@ -917,6 +911,28 @@ export function CityAvailabilityView() {
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(confirmOutOfStockGroup)}
+        title="Mark all sizes out of stock?"
+        message={
+          confirmOutOfStockGroup
+            ? `This will set every size of "${confirmOutOfStockGroup.productName}" to 0 in ${inventoryLocation}.`
+            : ''
+        }
+        confirmLabel="Mark as 0"
+        cancelLabel="Cancel"
+        danger
+        busy={markProductOutOfStock.isPending}
+        onCancel={() => setConfirmOutOfStockGroup(null)}
+        onConfirm={() => {
+          if (confirmOutOfStockGroup) {
+            markProductOutOfStock.mutate(confirmOutOfStockGroup, {
+              onSettled: () => setConfirmOutOfStockGroup(null),
+            });
+          }
+        }}
+      />
     </div>
   );
 }

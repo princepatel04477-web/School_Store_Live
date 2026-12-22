@@ -3,7 +3,7 @@ import { isNativeApp } from './native/nativePlatform';
 import { purgeSavedData } from './store/persist';
 
 export type Role='PARENT'|'TEACHER'|'SCHOOL_ADMIN'|'SCHOOL_PARTNER'|'ADMIN'|'BOSS'|'RETAILER'|'ID_OFFICE';
-export type User={id:string;username:string;role:Role;city?:string|null;city_name?:string|null;city_state?:string|null;school?:{name:string}|string|null;school_name?:string|null;school_code?:string|null;branch?:string|null;branch_name?:string|null;all_schools_access?:boolean;issued_password?:string|null;must_change_password?:boolean;phone?:string;email?:string;first_name?:string;last_name?:string;is_active?:boolean;created_at?:string};
+export type User={id:string;username:string;role:Role;city?:string|null;city_name?:string|null;city_state?:string|null;school?:{name:string}|string|null;school_name?:string|null;school_code?:string|null;branch?:string|null;branch_name?:string|null;all_schools_access?:boolean;must_change_password?:boolean;phone?:string;email?:string;first_name?:string;last_name?:string;is_active?:boolean;created_at?:string};
 export type CustomisationField = {
   key: string;
   label: string;
@@ -184,7 +184,14 @@ export async function api<T>(path:string, init:RequestInit={},{retry=true}={}):P
   }
   if(!res.ok){
     const data=await res.json().catch(()=>({}));
-    throw new ApiError(data.detail||'Something went wrong',res.status,data);
+    let msg=typeof data?.detail==='string'?data.detail:'';
+    if(!msg&&data&&typeof data==='object'){
+      for(const v of Object.values(data)){
+        if(Array.isArray(v)&&typeof v[0]==='string'){msg=v[0];break;}
+        if(typeof v==='string'&&v){msg=v;break;}
+      }
+    }
+    throw new ApiError(msg||'Something went wrong',res.status,data);
   }
   return res.status===204?undefined as T:res.json();
 }
@@ -235,6 +242,10 @@ export async function logout():Promise<void>{
   await clearStoredTokens();
   purgeSavedData();
   try{sessionStorage.clear();}catch{/* storage blocked */}
+  if (document.documentElement.dataset.mobile) {
+    (window as any).SchoolStoreSession?.postMessage('signedOut');
+    return;
+  }
   window.location.href='/login';
 }
 export const auth={login:(username:string,password:string)=>api<{access:string;refresh:string;user:User}>('/auth/token/',{method:'POST',body:JSON.stringify({username,password})}),register:(body:unknown)=>api<{access:string;refresh:string;user:User}>('/auth/register/',{method:'POST',body:JSON.stringify(body)}),me:()=>api<User>('/auth/me/'),
@@ -249,8 +260,6 @@ export const parentChildren={
   list:()=>api<{results:ParentChild[]}>('/students/'),
   /** Fallback when the school's list has no phone for this parent: GR number + date of birth. */
   claim:(school:string,gr_number:string,date_of_birth:string)=>api<ParentChild>('/students/claim/',{method:'POST',body:JSON.stringify({school,gr_number,date_of_birth})}),
-  /** Checkout "Skip": save the typed name as the parent's child, class/school/gender from the shop choice. */
-  quickAdd:(body:{school:string;name:string;grade?:string|null;class_name?:string;gender:'boy'|'girl';branch?:string|null})=>api<ParentChild>('/students/quick-add/',{method:'POST',body:JSON.stringify(body)}),
   /** Every active school (public list) for the find-your-child form. */
   schools:()=>api<{id:string;name:string;code:string}[]>('/public/schools/'),
 };
@@ -489,11 +498,11 @@ export type CityDailySales={
 };
 
 export type StockBalance={
+  city_name?:string;
   id:string;
   city:string;
   variant:string;
   variant_sku:string;
-  city_name?:string;
   product_name:string;
   product_category?:string;
   product_type?:string|null;
@@ -703,11 +712,11 @@ export const bossPanel={
   topProducts:(p:Record<string,string>={})=>api<BossProductPoint[]>(`/panel/boss/charts/top-products/?${new URLSearchParams(p)}`),
   stockCategories:(p:Record<string,string>={})=>api<BossStockCatPoint[]>(`/panel/boss/charts/stock-categories/?${new URLSearchParams(p)}`),
   // Boss management operations
+  states:()=>api<{id:string;name:string}[]>("/cities/states/"),
   citiesList:()=>api<Page<{id:string;name:string;code:string;state:string;active:boolean}>>('/cities/'),
   createCity:(body:{name:string;code:string;state:string})=>api<{id:string;name:string;code:string}>('/cities/',{method:'POST',body:JSON.stringify(body)}),
   updateCity:(id:string,body:Partial<{name:string;code:string;state:string;active:boolean}>)=>api<any>(`/cities/${id}/`,{method:'PATCH',body:JSON.stringify(body)}),
   createAdmin:(body:{username:string;password:string;city:string;email?:string;first_name?:string;last_name?:string;phone?:string})=>api<User>('/accounts/users/',{method:'POST',body:JSON.stringify({role:'ADMIN',...body})}),
-  states:()=>api<{id:string;name:string}[]>("/cities/states/"),
   assignState:(id:string,city:string)=>api<User>(`/accounts/users/${id}/`,{method:'PATCH',body:JSON.stringify({city})}),
   adminsList:()=>api<Page<User>>('/accounts/users/?role=ADMIN'),
   updateSchoolCommission:(schoolId:string,commission_rate:string|null)=>api<CitySchool>(`/schools/${schoolId}/`,{method:'PATCH',body:JSON.stringify({commission_rate})}),
@@ -885,6 +894,15 @@ export type ProductCityPrice = {
   updated_at: string;
 };
 
+export type DeleteProductResult = {
+  action?: 'archived' | 'deleted';
+  archived?: boolean;
+  deleted?: boolean;
+  reasons?: string[];
+  detail?: string;
+  product?: PortalProduct;
+};
+
 export const portalApi = {
   schools: (p: Record<string, string> = {}) => api<Page<CitySchool>>(`/schools/?${new URLSearchParams(p)}`),
   addSchool: (body: Partial<CitySchool>) => api<CitySchool>('/schools/', { method: 'POST', body: JSON.stringify(body) }),
@@ -894,7 +912,7 @@ export const portalApi = {
   products: (p: Record<string, string> = {}) => api<Page<PortalProduct>>(`/products/?${new URLSearchParams(p)}`),
   createProduct: (body: any) => api<PortalProduct>('/products/', { method: 'POST', body: JSON.stringify(body) }),
   updateProduct: (id: string, body: any) => api<PortalProduct>(`/products/${id}/`, { method: 'PATCH', body: JSON.stringify(body) }),
-  deleteProduct: (id: string) => api<void>(`/products/${id}/?permanent=true`, { method: 'DELETE' }),
+  deleteProduct: (id: string) => api<DeleteProductResult | void>(`/products/${id}/?permanent=true`, { method: 'DELETE' }),
   uploadProductPhoto: (productId: string, file: File) => {
     const fd = new FormData();
     fd.append('photo', file);
@@ -936,11 +954,16 @@ export const teacherAdmin = {
     branch?: string | null;
     city?: string | null;
     all_schools_access?: boolean;
-  }) => api<User>('/auth/users/create-teacher/', { method: 'POST', body: JSON.stringify(body) }),
+  }) =>
+    api<User & { setup_token?: string; setup_expires_at?: string; setup_purpose?: string }>(
+      '/auth/users/create-teacher/',
+      { method: 'POST', body: JSON.stringify(body) }
+    ),
   regeneratePassword: (id: string) =>
-    api<{ id: string; username: string; issued_password: string }>(`/auth/users/${id}/regenerate-password/`, {
-      method: 'POST',
-    }),
+    api<{ id: string; username: string; reset_token: string; expires_at: string }>(
+      `/auth/users/${id}/regenerate-password/`,
+      { method: 'POST' }
+    ),
   toggleActive: (id: string, is_active: boolean) =>
     api<User>(`/auth/users/${id}/`, { method: 'PATCH', body: JSON.stringify({ is_active }) }),
 };
@@ -951,6 +974,24 @@ export function confirmPasswordSetup(token: string, password: string) {
     body: JSON.stringify({ token, password }),
   });
 }
+
+export function createWhatsAppReference(body: {
+  school_id?: string | null;
+  student_name: string;
+  student_class: string;
+  parent_name: string;
+  parent_mobile: string;
+  delivery_type: 'HOME' | 'SCHOOL';
+  address?: string;
+  items: Array<{ name: string; size?: string; quantity: number; pricePaise: number }>;
+  total_paise: number;
+}) {
+  return api<{ reference: string; expires_at: string }>('/orders/whatsapp-references/', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
 export type PartnerAccountRow = {
   id: string;
   user: string;

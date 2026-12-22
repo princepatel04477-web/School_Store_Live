@@ -1,6 +1,6 @@
 import { ParentSignInSheet } from './components/parent/ParentSignInSheet';
 import { PaymentReturnNotice } from './components/PaymentReturnNotice';
-import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Navigate, useNavigate, Route, Routes, Link, useLocation } from 'react-router-dom';
 import { useAuth } from './auth';
 import { Header } from './components/Header';
@@ -81,7 +81,8 @@ export const homeFor = (role?: string, cityId?: string | null) =>
     ? '/account'
     : role === 'TEACHER'
     ? '/teacher'
-    : role === 'SCHOOL_PARTNER' ? '/school/dashboard'
+    : role === 'SCHOOL_PARTNER'
+    ? '/school/dashboard'
     : role === 'ADMIN'
     ? (cityId ? '/state' : '/portal')
     : role === 'RETAILER'
@@ -90,9 +91,30 @@ export const homeFor = (role?: string, cityId?: string | null) =>
     ? '/id-office'
     : '/school';
 
+// The tracking link in a confirmation email opens its request after sign-in.
+const RETURN_KEY = 'open-after-sign-in';
+const REQUEST_LINK = /^\/(id-office|boss\/id-office|teacher\/cards)\/request\/[\w-]+$/;
+
 function Guard({ children, roles, parentOtp }: { children: ReactNode; roles?: string[]; parentOtp?: boolean }) {
   const { user, loading } = useAuth();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const wasSignedIn = useRef(false);
+  useEffect(() => {
+    if (loading) return;
+    try {
+      if (user) {
+        wasSignedIn.current = true;
+        const target = sessionStorage.getItem(RETURN_KEY);
+        if (target) {
+          sessionStorage.removeItem(RETURN_KEY);
+          if (REQUEST_LINK.test(target)) navigate(target, { replace: true });
+        }
+      } else if (!wasSignedIn.current && REQUEST_LINK.test(pathname)) {
+        sessionStorage.setItem(RETURN_KEY, pathname);
+      }
+    } catch { /* storage blocked: sign-in just opens the home page */ }
+  }, [user, loading, pathname, navigate]);
   if (loading) return <div className="splash">Loading your store…</div>;
   if (!user && parentOtp) {
     const goHome = () => navigate('/', { replace: true });
@@ -197,6 +219,24 @@ export default function App() {
   const isNative = isNativeApp();
   const { totalCount } = useStoreState();
 
+  const { user: session, loading: checking } = useAuth();
+  const embedded = document.documentElement.dataset.mobile;
+  const login = ['/login','/school/login','/teacher/login'].includes(location.pathname);
+  const parent = embedded === 'gate' && session?.role === 'PARENT';
+  useEffect(() => {
+    if (!embedded || checking) return;
+    const channel = (window as any).SchoolStoreSession;
+    if (parent) channel?.postMessage('parent');
+    else if (!session && embedded !== 'gate') channel?.postMessage('signedOut');
+  }, [embedded, checking, parent, session]);
+  if (embedded) {
+    if (checking || parent || (!session && embedded !== 'gate')) return <div role="status">Checking sign-in…</div>;
+    if (!session && !login) return <Navigate replace to="/login" />;
+    if (session?.role === 'SCHOOL_PARTNER' && session.must_change_password) {
+      if (location.pathname !== '/school/login') return <Navigate replace to="/school/login" />;
+    } else if (session && login && embedded === 'gate') return <Navigate replace to={homeFor(session.role,session.city)} />;
+  }
+
   if (offlineEmpty) {
     return <OfflineScreen onRetry={() => window.location.reload()} />;
   }
@@ -288,19 +328,19 @@ export default function App() {
               <Route path="/refunds" element={<RefundPage />} />
 
               {/* Protected Management / Portal Routes */}
+              <Route path="/login" element={<Login />} />
               <Route path="/teacher/login" element={<TeacherLogin />} />
               <Route path="/city/*" element={<Navigate replace to="/state" />} />
               <Route path="/school/login" element={<SchoolPartnerLogin />} />
               <Route path="/school/dashboard/*" element={<Guard roles={['SCHOOL_PARTNER']}><SchoolPartnerPortal /></Guard>} />
-              <Route path="/login" element={<Login />} />
               <Route path="/boss/*" element={<Guard roles={['BOSS']}><BossPanel /></Guard>} />
               <Route path="/state/*" element={<Guard roles={['ADMIN', 'BOSS']}><StateAdmin /></Guard>} />
               <Route path="/school/*" element={<Guard roles={['SCHOOL_ADMIN', 'ADMIN', 'BOSS']}><SchoolAdmin /></Guard>} />
               <Route path="/parent/*" element={<Guard roles={['PARENT']} parentOtp><Parent /></Guard>} />
               <Route path="/teacher/*" element={<Guard roles={['TEACHER', 'SCHOOL_ADMIN']}><Teacher /></Guard>} />
               <Route path="/retailer/*" element={<Guard roles={['RETAILER']}><Retailer /></Guard>} />
-              <Route path="/portal/*" element={<Guard roles={['BOSS', 'ADMIN']}><AdminPortal /></Guard>} />
               <Route path="/id-office/*" element={<Guard roles={['ID_OFFICE', 'BOSS']}><IdOffice /></Guard>} />
+              <Route path="/portal/*" element={<Guard roles={['BOSS', 'ADMIN']}><AdminPortal /></Guard>} />
 
               {/* Fallback 404 */}
               <Route path="*" element={<NotFoundPage />} />

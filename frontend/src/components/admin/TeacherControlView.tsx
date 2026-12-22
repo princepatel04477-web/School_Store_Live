@@ -30,8 +30,8 @@ export function TeacherControlView() {
   const [newSchoolCode, setNewSchoolCode] = useState('');
   const [newSchoolPortalOnly, setNewSchoolPortalOnly] = useState(true);
 
-  // Password visibility & copy feedback
-  const [visiblePasswords, setVisiblePasswords] = useState<Record<string, boolean>>({});
+  // One-time invitation / reset notice (never stored or revealed in the table)
+  const [oneTimeNotice, setOneTimeNotice] = useState<{ username: string; name: string; setupLink: string; kind: 'created' | 'reset' } | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [banner, setBanner] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string>('');
@@ -98,10 +98,16 @@ export function TeacherControlView() {
       setErrorMsg('');
       setTeacherName('');
       setTeacherPhone('');
-      setVisiblePasswords((prev) => ({ ...prev, [created.id]: true }));
-      setBanner(
-        `Login made for ${created.first_name || 'the teacher'}. User ID: ${created.username}, password: ${created.issued_password || '******'}.`
-      );
+      setBanner('');
+      const link = created.setup_token
+        ? `${window.location.origin}/login?setup_token=${encodeURIComponent(created.setup_token)}`
+        : '';
+      setOneTimeNotice({
+        username: created.username,
+        name: created.first_name || 'the teacher',
+        setupLink: link,
+        kind: 'created',
+      });
       queryClient.invalidateQueries({ queryKey: ['teacher-admin-list'] });
     },
     onError: (err: any) => {
@@ -113,12 +119,18 @@ export function TeacherControlView() {
     mutationFn: (id: string) => teacherAdmin.regeneratePassword(id),
     onSuccess: (res) => {
       setErrorMsg('');
-      setVisiblePasswords((prev) => ({ ...prev, [res.id]: true }));
-      setBanner(`New password for user ID ${res.username}: ${res.issued_password}. The old one no longer works and old sign-ins are ended.`);
+      setBanner('Password reset. Share the single-use setup link below; it expires in 1 hour and will not be shown again.');
+      const link = `${window.location.origin}/login?setup_token=${encodeURIComponent(res.reset_token)}`;
+      setOneTimeNotice({
+        username: res.username,
+        name: res.username,
+        setupLink: link,
+        kind: 'reset',
+      });
       queryClient.invalidateQueries({ queryKey: ['teacher-admin-list'] });
     },
     onError: (err: any) => {
-      setErrorMsg(err?.message || 'Could not regenerate password.');
+      setErrorMsg(err?.message || 'Could not reset password.');
     },
   });
 
@@ -160,15 +172,28 @@ export function TeacherControlView() {
     },
   });
 
-  const copyCredentials = async (t: User) => {
-    const pass = t.issued_password || '(tap New password first)';
-    const text = `SchoolStore Teacher Login\nUser ID: ${t.username}\nPassword: ${pass}`;
+  const copyUserId = async (t: User) => {
+    const text = `SchoolStore Teacher User ID: ${t.username}`;
     try {
       await navigator.clipboard.writeText(text);
       setCopiedId(t.id);
       setTimeout(() => setCopiedId(null), 2000);
     } catch {
       setBanner(text);
+    }
+  };
+
+  const copyOneTimeInvite = async () => {
+    if (!oneTimeNotice) return;
+    const text = oneTimeNotice.setupLink
+      ? `SchoolStore Teacher Login\nUser ID: ${oneTimeNotice.username}\nSetup Link (single-use): ${oneTimeNotice.setupLink}`
+      : `SchoolStore Teacher User ID: ${oneTimeNotice.username}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId('one-time');
+      setTimeout(() => setCopiedId(null), 2000);
+    } catch {
+      setBanner(`User ID: ${oneTimeNotice.username}`);
     }
   };
 
@@ -188,6 +213,23 @@ export function TeacherControlView() {
           </button>
         </div>
 
+        {oneTimeNotice && (
+          <div className="tc-banner" role="status" style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span>
+              {oneTimeNotice.kind === 'created'
+                ? `Account created for ${oneTimeNotice.name}. User ID: ${oneTimeNotice.username}${oneTimeNotice.setupLink ? `, single-use setup link (24h): ${oneTimeNotice.setupLink}` : ''}. Share once; it will not be shown again.`
+                : `Password reset for ${oneTimeNotice.username}${oneTimeNotice.setupLink ? `: single-use setup link (1h) ${oneTimeNotice.setupLink}` : ''}. Previous sessions have ended; share once.`}
+            </span>
+            <span style={{ display: 'flex', gap: '8px' }}>
+              <button type="button" className="tp-btn tp-btn-sm" onClick={() => void copyOneTimeInvite()}>
+                {copiedId === 'one-time' ? 'Copied' : 'Copy once'}
+              </button>
+              <button type="button" className="tp-btn tp-btn-sm" onClick={() => setOneTimeNotice(null)}>
+                Dismiss
+              </button>
+            </span>
+          </div>
+        )}
         {banner && <p className="tc-banner" role="status">{banner}</p>}
         {errorMsg && <p className="tp-error" role="alert">{errorMsg}</p>}
 
@@ -367,7 +409,6 @@ export function TeacherControlView() {
         ) : (
           <ul className="tc-list">
             {teachers.map((t) => {
-              const shown = !!visiblePasswords[t.id];
               const fullName = [t.first_name, t.last_name].filter(Boolean).join(' ') || 'Teacher';
               return (
                 <li key={t.id} className="tc-teacher">
@@ -391,22 +432,13 @@ export function TeacherControlView() {
                       <dd>{t.username}</dd>
                     </div>
                     <div>
-                      <dt>Password</dt>
-                      <dd>{t.issued_password ? (shown ? t.issued_password : '******') : '-'}</dd>
+                      <dt>Access</dt>
+                      <dd>Protected (reset to issue a one-time password)</dd>
                     </div>
                   </dl>
                   <div className="tc-actions">
-                    {t.issued_password && (
-                      <button
-                        type="button"
-                        className="tp-btn tp-btn-sm"
-                        onClick={() => setVisiblePasswords((prev) => ({ ...prev, [t.id]: !prev[t.id] }))}
-                      >
-                        {shown ? 'Hide' : 'Show'}
-                      </button>
-                    )}
-                    <button type="button" className="tp-btn tp-btn-sm" onClick={() => copyCredentials(t)}>
-                      {copiedId === t.id ? 'Copied' : 'Copy'}
+                    <button type="button" className="tp-btn tp-btn-sm" onClick={() => void copyUserId(t)}>
+                      {copiedId === t.id ? 'Copied' : 'Copy ID'}
                     </button>
                     <button
                       type="button"
@@ -414,7 +446,7 @@ export function TeacherControlView() {
                       disabled={regenMutation.isPending}
                       onClick={() => regenMutation.mutate(t.id)}
                     >
-                      New password
+                      Reset password
                     </button>
                     <button
                       type="button"
